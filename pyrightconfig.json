@@ -1,0 +1,7 @@
+{
+  "venvPath": "apps/api",
+  "venv": ".venv",
+  "executionEnvironments": [
+    { "root": "apps/api", "extraPaths": ["apps/api/src"], "pythonVersion": "3.13" }
+  ]
+}

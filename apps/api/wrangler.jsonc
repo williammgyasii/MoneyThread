@@ -1,0 +1,32 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "moneythread",
+  "main": "src/entry.py",
+  "compatibility_date": "2026-12-02",
+  "compatibility_flags": ["python_workers"],
+
+  // Only money.eycusa.com, which Cloudflare Access guards. The workers.dev and
+  // preview addresses would skip Access.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "money.eycusa.com", "custom_domain": true }],
+
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "91c2b11dc21e4e96bc6e68963e4ab407" }],
+
+  "observability": { "enabled": true },
+
+  "env": {
+    // Local development: the Worker runs on this laptop and reaches the Neon dev
+    // branch through its own deployed Hyperdrive. Never deployed.
+    "dev": {
+      "routes": [],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "8bb95b4910804577957f1a81691ea07d", "remote": true }]
+    }
+  }
+}

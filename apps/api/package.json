@@ -1,0 +1,11 @@
+{
+  "name": "moneythread-api",
+  "private": true,
+  "scripts": {
+    "dev": "uv run pywrangler dev --env dev",
+    "deploy": "npm --prefix ../web run build && uv run pywrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  }
+}

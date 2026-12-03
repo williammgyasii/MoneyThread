@@ -1,0 +1,26 @@
+.app {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  gap: 0.5rem;
+  padding: env(safe-area-inset-top) 1.5rem env(safe-area-inset-bottom);
+  text-align: center;
+}
+
+.app h1 {
+  margin: 0;
+  font-size: 2rem;
+}
+
+.status {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.status-up {
+  color: #4ade80;
+}
+
+.status-other {
+  color: #fbbf24;
+}

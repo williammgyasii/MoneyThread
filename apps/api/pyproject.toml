@@ -1,0 +1,22 @@
+[project]
+name = "moneythread-api"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "sqlalchemy",
+    "pg8000",
+]
+
+[dependency-groups]
+dev = [
+    "workers-py",
+    "workers-runtime-sdk",
+    "pytest",
+    "httpx",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = ["neon: runs against a throwaway Neon branch (needs NEON_API_KEY and NEON_PROJECT_ID)"]

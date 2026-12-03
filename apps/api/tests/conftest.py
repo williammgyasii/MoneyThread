@@ -12,9 +12,10 @@ import httpx  # noqa: E402
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import text
 
 from moneythread.adapters import users_store
-from moneythread.adapters.database import Database
+from moneythread.adapters.database import Database, engine_from_url
 
 NEON_API = "https://console.neon.tech/api/v2"
 API_ROOT = Path(__file__).resolve().parents[1]
@@ -52,7 +53,15 @@ def neon_branch_url():
 
 @pytest.fixture(scope="session")
 def migrated_database_url(neon_branch_url):
-    """The throwaway branch with every Alembic migration applied."""
+    """The throwaway branch, emptied, with every Alembic migration applied from the first."""
+    # A schema-only branch copies main's tables but not its alembic_version row, so the
+    # migrations would collide with tables production already has.
+    engine = engine_from_url(neon_branch_url, ssl=True)
+    with engine.begin() as connection:
+        connection.execute(text("drop schema public cascade"))
+        connection.execute(text("create schema public"))
+    engine.dispose()
+
     config = Config(str(API_ROOT / "alembic.ini"))
     previous = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = neon_branch_url

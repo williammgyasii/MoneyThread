@@ -44,6 +44,11 @@ def list_for_user(connection: Connection, user_id: UUID) -> list[BankLink]:
     return [_bank_link(row) for row in connection.execute(statement)]
 
 
+def list_all(connection: Connection) -> list[BankLink]:
+    statement = select(*_columns).order_by(bank_links.c.created_at)
+    return [_bank_link(row) for row in connection.execute(statement)]
+
+
 def get_for_user(connection: Connection, user_id: UUID, bank_link_id: UUID) -> BankLink | None:
     statement = select(*_columns).where(bank_links.c.user_id == user_id, bank_links.c.id == bank_link_id)
     row = connection.execute(statement).one_or_none()

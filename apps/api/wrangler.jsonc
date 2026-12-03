@@ -29,6 +29,9 @@
     "ACCESS_AUD": "006efd2dc922454b4b228777e5bb154b907c37ad585efb82f9e1ae24fc25c2fd"
   },
 
+  // Syncs every linked bank at 00:00, 06:00, 12:00 and 18:00 UTC (src/entry.py, scheduled).
+  "triggers": { "crons": ["0 */6 * * *"] },
+
   "observability": { "enabled": true },
 
   "env": {
@@ -36,6 +39,8 @@
     // branch through its own deployed Hyperdrive. Never deployed.
     "dev": {
       "routes": [],
+      // The laptop syncs only when asked: curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=0+*/6+*+*+*"
+      "triggers": { "crons": [] },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "8bb95b4910804577957f1a81691ea07d", "remote": true }],
       // No Access in front of the laptop: requests to localhost act as this person.
       // Sandbox only: each real bank link uses up one of the Trial plan's 10 for good.

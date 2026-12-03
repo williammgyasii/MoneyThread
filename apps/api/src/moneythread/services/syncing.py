@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from moneythread.adapters import ledger_store
 from moneythread.adapters.database import Database
@@ -90,6 +91,33 @@ async def sync_bank_link(
         changes, status = await collect_changes(plaid, access_token, cursor=link.sync_cursor)
     await database.run(lambda connection: ledger_store.apply_sync(connection, link.id, changes))
     return SyncSummary(accounts=len(changes.accounts), upserted=len(changes.upserts), removed=len(changes.removed_ids))
+
+
+@dataclass(frozen=True)
+class SyncReport:
+    synced: list[UUID]
+    failed: list[tuple[UUID, str]]
+    total: SyncSummary
+
+
+async def sync_bank_links(plaid: Plaid, cipher: Cipher, database: Database, links: list[BankLink]) -> SyncReport:
+    """Syncs each bank on its own: one bank Plaid refuses doesn't keep the others stale."""
+    synced: list[UUID] = []
+    failed: list[tuple[UUID, str]] = []
+    total = SyncSummary(accounts=0, upserted=0, removed=0)
+    for link in links:
+        try:
+            summary = await sync_bank_link(plaid, cipher, database, link)
+        except PlaidError as error:
+            failed.append((link.id, error.code))
+            continue
+        synced.append(link.id)
+        total = SyncSummary(
+            accounts=total.accounts + summary.accounts,
+            upserted=total.upserted + summary.upserted,
+            removed=total.removed + summary.removed,
+        )
+    return SyncReport(synced=synced, failed=failed, total=total)
 
 
 async def _collect_once(plaid: Plaid, access_token: str, cursor: str | None) -> tuple[SyncChanges, str | None]:

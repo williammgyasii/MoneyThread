@@ -89,6 +89,16 @@ def main() -> None:
             body["bank_link"]["last_synced_at"] is not None,
             str(body["bank_link"]["last_synced_at"]),
         )
+        def last_synced() -> str:
+            bank_links = api.get("/api/ledger", params={"limit": 1}).json()["bank_links"]
+            return next(b["last_synced_at"] for b in bank_links if b["id"] == bank_link_id)
+
+        before = last_synced()
+        scheduled = api.get("/cdn-cgi/handler/scheduled", params={"cron": "0 */6 * * *"})
+        check("WHEN the 6-hourly schedule fires THEN the Worker runs it", scheduled.status_code == 200, scheduled.text[:80])
+        after = last_synced()
+        check("  AND the bank's last sync moves forward", after > before, f"{before} -> {after}")
+
         check("WHEN the API is asked again afterwards THEN it is still healthy", api.get("/api/health").status_code == 200)
     finally:
         unlinked = api.delete(f"/api/bank-links/{bank_link_id}")

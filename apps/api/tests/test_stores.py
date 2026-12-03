@@ -77,6 +77,16 @@ async def test_when_the_migrations_have_run_then_the_schema_matches_the_tables(d
     assert await database.run(diff) == []
 
 
+async def test_when_every_bank_is_listed_then_it_includes_every_users_banks(database, new_user):
+    first_user, second_user = await new_user(), await new_user()
+    first = await a_bank_link(database, first_user, unique("all"))
+    second = await a_bank_link(database, second_user, unique("all"))
+
+    listed = await database.run(bank_links_store.list_all)
+
+    assert {first.id, second.id} <= {bank_link.id for bank_link in listed}
+
+
 async def test_when_the_same_email_signs_in_twice_then_it_is_the_same_user(database):
     email = f"{unique('same')}@example.com"
 

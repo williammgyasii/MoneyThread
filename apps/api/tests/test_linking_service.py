@@ -125,6 +125,27 @@ async def test_when_the_bank_is_refreshed_then_the_sync_continues_from_the_saved
     assert len((await ledger_of(database, user)).transactions) == 2
 
 
+async def test_when_one_of_my_banks_fails_on_refresh_then_the_others_still_sync_and_refresh_says_so(database, new_user):
+    user = await new_user()
+    token_cipher = cipher()
+    broken_item, broken_account, _ = ids()
+    working_item, working_account, working_transaction = ids()
+    await link(FakePlaid(item_id=broken_item, sync_pages=[page(accounts=[plaid_account(broken_account)])]), token_cipher, database, user)
+    await link(FakePlaid(item_id=working_item, sync_pages=[page(accounts=[plaid_account(working_account)])]), token_cipher, database, user)
+    plaid = FakePlaid(
+        sync_pages=[
+            PlaidError("ITEM_LOGIN_REQUIRED", "the login details of this item have changed"),
+            page(added=[plaid_transaction(working_transaction, account_id=working_account)], cursor="c2"),
+        ]
+    )
+
+    with pytest.raises(PlaidError) as refused:
+        await sync_all(plaid, token_cipher, database, user)
+
+    assert refused.value.code == "ITEM_LOGIN_REQUIRED"
+    assert [t.account_id for t in (await ledger_of(database, user)).transactions] != []
+
+
 async def test_when_a_bank_is_unlinked_then_plaid_forgets_it_and_its_data_is_gone(database, new_user):
     user = await new_user()
     item_id, account_id, transaction_id = ids()

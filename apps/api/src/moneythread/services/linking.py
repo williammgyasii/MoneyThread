@@ -6,7 +6,7 @@ from moneythread.adapters.database import Database
 from moneythread.adapters.plaid_client import PlaidError
 from moneythread.domain import BankLink, User
 from moneythread.services.ports import Cipher, Plaid
-from moneythread.services.syncing import SyncSummary, sync_bank_link
+from moneythread.services.syncing import SyncSummary, sync_bank_link, sync_bank_links
 
 
 @dataclass(frozen=True)
@@ -63,12 +63,8 @@ async def unlink_bank(plaid: Plaid, cipher: Cipher, database: Database, user: Us
 
 async def sync_all(plaid: Plaid, cipher: Cipher, database: Database, user: User) -> SyncSummary:
     bank_links = await database.run(lambda connection: bank_links_store.list_for_user(connection, user.id))
-    total = SyncSummary(accounts=0, upserted=0, removed=0)
-    for bank_link in bank_links:
-        summary = await sync_bank_link(plaid, cipher, database, bank_link)
-        total = SyncSummary(
-            accounts=total.accounts + summary.accounts,
-            upserted=total.upserted + summary.upserted,
-            removed=total.removed + summary.removed,
-        )
-    return total
+    report = await sync_bank_links(plaid, cipher, database, bank_links)
+    if report.failed:
+        _, code = report.failed[0]
+        raise PlaidError(code, "a bank could not be synced; the others were")
+    return report.total

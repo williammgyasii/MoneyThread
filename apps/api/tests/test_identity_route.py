@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 from moneythread.adapters.access_identity import AccessDenied
 from moneythread.app import create_app
 from moneythread.domain import User
-from moneythread.routes.deps import Settings, get_access_verifier, get_current_user, get_email, get_settings
+from moneythread.config import Settings
+from moneythread.routes.deps import get_access_verifier, get_current_user, get_email, get_settings
 
 
 class FakeVerifier:

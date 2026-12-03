@@ -1,52 +1,22 @@
-from dataclasses import dataclass
-
 from fastapi import Depends, HTTPException, Request
 
 from moneythread.adapters import users_store
 from moneythread.adapters.access_identity import AccessDenied, AccessVerifier
 from moneythread.adapters.database import Database
-from moneythread.adapters.http import WorkersHttp
 from moneythread.adapters.plaid_client import PlaidClient
 from moneythread.adapters.token_cipher import TokenCipher
+from moneythread.config import Settings, cipher_from_settings, http, plaid_from_settings, settings_from_env
 from moneythread.domain import User
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 
-_http = WorkersHttp()
 _verifiers: dict[tuple[str, str], AccessVerifier] = {}
 # A user's id never changes, so each Worker looks a person up once.
 _users: dict[str, User] = {}
 
 
-@dataclass(frozen=True)
-class Settings:
-    plaid_client_id: str | None
-    plaid_secret: str | None
-    plaid_environment: str
-    plaid_redirect_uri: str | None
-    token_key: str | None
-    access_team_domain: str | None
-    access_audience: str | None
-    dev_user_email: str | None
-
-
-def _read(env, name: str) -> str | None:
-    value = getattr(env, name, None)
-    return value if isinstance(value, str) and value else None
-
-
 def get_settings(request: Request) -> Settings:
-    env = request.scope["env"]
-    return Settings(
-        plaid_client_id=_read(env, "PLAID_CLIENT_ID"),
-        plaid_secret=_read(env, "PLAID_SECRET"),
-        plaid_environment=_read(env, "PLAID_ENV") or "sandbox",
-        plaid_redirect_uri=_read(env, "PLAID_REDIRECT_URI"),
-        token_key=_read(env, "TOKEN_ENCRYPTION_KEY"),
-        access_team_domain=_read(env, "ACCESS_TEAM_DOMAIN"),
-        access_audience=_read(env, "ACCESS_AUD"),
-        dev_user_email=_read(env, "DEV_USER_EMAIL"),
-    )
+    return settings_from_env(request.scope["env"])
 
 
 def get_database(request: Request) -> Database:
@@ -54,21 +24,17 @@ def get_database(request: Request) -> Database:
 
 
 def get_plaid(settings: Settings = Depends(get_settings)) -> PlaidClient:
-    if not settings.plaid_client_id or not settings.plaid_secret:
+    plaid = plaid_from_settings(settings)
+    if plaid is None:
         raise HTTPException(503, "Plaid is not configured")
-    return PlaidClient(
-        client_id=settings.plaid_client_id,
-        secret=settings.plaid_secret,
-        environment=settings.plaid_environment,
-        http=_http,
-        redirect_uri=settings.plaid_redirect_uri,
-    )
+    return plaid
 
 
 def get_cipher(settings: Settings = Depends(get_settings)) -> TokenCipher:
-    if not settings.token_key:
+    cipher = cipher_from_settings(settings)
+    if cipher is None:
         raise HTTPException(503, "Token encryption is not configured")
-    return TokenCipher.from_base64(settings.token_key)
+    return cipher
 
 
 def get_access_verifier(settings: Settings = Depends(get_settings)) -> AccessVerifier | None:
@@ -76,7 +42,7 @@ def get_access_verifier(settings: Settings = Depends(get_settings)) -> AccessVer
         return None
     key = (settings.access_team_domain, settings.access_audience)
     if key not in _verifiers:
-        _verifiers[key] = AccessVerifier(team_domain=key[0], audience=key[1], http=_http)
+        _verifiers[key] = AccessVerifier(team_domain=key[0], audience=key[1], http=http)
     return _verifiers[key]
 
 

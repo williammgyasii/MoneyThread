@@ -14,6 +14,7 @@ dev = [
     "workers-runtime-sdk",
     "pytest",
     "httpx",
+    "pyright",
 ]
 
 [tool.pytest.ini_options]

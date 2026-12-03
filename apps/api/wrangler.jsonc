@@ -5,11 +5,11 @@
   "compatibility_date": "2026-12-02",
   "compatibility_flags": ["python_workers"],
 
-  // Only money.eycusa.com, which Cloudflare Access guards. The workers.dev and
+  // Only app.moneythread.org, which Cloudflare Access guards. The workers.dev and
   // preview addresses would skip Access.
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "money.eycusa.com", "custom_domain": true }],
+  "routes": [{ "pattern": "app.moneythread.org", "custom_domain": true }],
 
   "assets": {
     "directory": "../web/dist",
@@ -24,7 +24,7 @@
   // PLAID_REDIRECT_URI must be listed under Allowed redirect URIs in the Plaid dashboard.
   "vars": {
     "PLAID_ENV": "production",
-    "PLAID_REDIRECT_URI": "https://money.eycusa.com/oauth-return",
+    "PLAID_REDIRECT_URI": "https://app.moneythread.org/oauth-return",
     "ACCESS_TEAM_DOMAIN": "sparkling-lab-3436.cloudflareaccess.com",
     "ACCESS_AUD": "006efd2dc922454b4b228777e5bb154b907c37ad585efb82f9e1ae24fc25c2fd"
   },

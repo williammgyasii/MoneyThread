@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Calls the live health check through Cloudflare Access with the smoke-check service token.
-# Usage: SMOKE_CHECK_CLIENT_ID=… SMOKE_CHECK_CLIENT_SECRET=… scripts/smoke-check.sh https://money.eycusa.com
+# Usage: SMOKE_CHECK_CLIENT_ID=… SMOKE_CHECK_CLIENT_SECRET=… scripts/smoke-check.sh https://app.moneythread.org
 set -euo pipefail
 
 url="${1:?usage: smoke-check.sh <base-url>}/api/health"

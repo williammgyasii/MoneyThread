@@ -43,7 +43,7 @@ def client(*, base_url: str, dev_user_email: str | None = None) -> TestClient:
 
 
 def test_when_access_vouches_for_the_request_then_it_is_that_person():
-    response = client(base_url="https://money.eycusa.com").get(
+    response = client(base_url="https://app.moneythread.org").get(
         "/api/me", headers={"Cf-Access-Jwt-Assertion": "good-token"}
     )
 
@@ -52,13 +52,13 @@ def test_when_access_vouches_for_the_request_then_it_is_that_person():
 
 
 def test_when_there_is_no_access_token_then_the_request_is_refused():
-    response = client(base_url="https://money.eycusa.com").get("/api/me")
+    response = client(base_url="https://app.moneythread.org").get("/api/me")
 
     assert response.status_code == 401
 
 
 def test_when_the_access_token_is_forged_then_the_request_is_refused():
-    response = client(base_url="https://money.eycusa.com").get(
+    response = client(base_url="https://app.moneythread.org").get(
         "/api/me", headers={"Cf-Access-Jwt-Assertion": "forged"}
     )
 
@@ -92,6 +92,6 @@ async def test_when_the_same_person_asks_twice_then_their_user_is_looked_up_once
 
 
 def test_when_the_dev_email_is_set_on_the_live_site_then_it_is_ignored():
-    response = client(base_url="https://money.eycusa.com", dev_user_email="dev@example.com").get("/api/me")
+    response = client(base_url="https://app.moneythread.org", dev_user_email="dev@example.com").get("/api/me")
 
     assert response.status_code == 401

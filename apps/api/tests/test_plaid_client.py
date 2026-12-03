@@ -33,14 +33,14 @@ async def test_when_a_redirect_uri_is_set_then_link_tokens_carry_it_for_oauth_ba
         secret="secret-1",
         environment="sandbox",
         http=http,
-        redirect_uri="https://money.eycusa.com/oauth-return",
+        redirect_uri="https://app.moneythread.org/oauth-return",
     )
 
     await oauth_client.create_link_token(user_id="user-1")
 
     _, _, payload = http.requests[0]
     assert payload is not None
-    assert payload["redirect_uri"] == "https://money.eycusa.com/oauth-return"
+    assert payload["redirect_uri"] == "https://app.moneythread.org/oauth-return"
 
 
 async def test_when_a_public_token_is_exchanged_then_the_access_token_and_item_come_back():

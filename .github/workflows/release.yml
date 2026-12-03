@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: https://money.eycusa.com
+      url: https://app.moneythread.org
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: e23518956f08ff35812d9ab001a39880
@@ -88,4 +88,4 @@ jobs:
           SMOKE_CHECK_CLIENT_SECRET=$(terraform output -raw smoke_check_client_secret)
           echo "::add-mask::$SMOKE_CHECK_CLIENT_SECRET"
           export SMOKE_CHECK_CLIENT_ID SMOKE_CHECK_CLIENT_SECRET
-          ../scripts/smoke-check.sh https://money.eycusa.com
+          ../scripts/smoke-check.sh https://app.moneythread.org

@@ -9,7 +9,7 @@ Ask questions about your money and see the transactions behind every number.
 | `infra` | Terraform: Neon (project, `main` and `dev` branches), Hyperdrive, Cloudflare Access |
 | `infra/bootstrap` | Terraform for the R2 bucket that holds `infra`'s state |
 
-Live at <https://money.eycusa.com>, behind Cloudflare Access (one email allowed).
+Live at <https://app.moneythread.org>, behind Cloudflare Access (one email allowed).
 
 ## Setup
 

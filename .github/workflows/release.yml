@@ -52,11 +52,33 @@ jobs:
         working-directory: infra
         run: terraform apply -input=false -no-color release.tfplan
 
+      - name: Migrate the database
+        working-directory: apps/api
+        run: |
+          DATABASE_URL=$(terraform -chdir=../../infra output -raw database_url)
+          echo "::add-mask::$DATABASE_URL"
+          export DATABASE_URL
+          uv sync --locked
+          uv run alembic upgrade head
+
+      - name: Set the Worker's secrets
+        working-directory: apps/api
+        env:
+          PLAID_CLIENT_ID: ${{ secrets.PLAID_CLIENT_ID }}
+          PLAID_SECRET: ${{ secrets.PLAID_SECRET_PRODUCTION }}
+          TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
+        run: |
+          npm ci
+          secrets="$RUNNER_TEMP/worker-secrets.json"
+          umask 077
+          jq -n '{PLAID_CLIENT_ID: env.PLAID_CLIENT_ID, PLAID_SECRET: env.PLAID_SECRET, TOKEN_ENCRYPTION_KEY: env.TOKEN_ENCRYPTION_KEY}' > "$secrets"
+          npx wrangler secret bulk "$secrets"
+          rm -f "$secrets"
+
       - name: Deploy the Worker
         working-directory: apps/api
         run: |
           npm ci --prefix ../web
-          npm ci
           npm run deploy
 
       - name: Smoke check

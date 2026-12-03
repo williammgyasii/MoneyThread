@@ -1,29 +1,73 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import './App.css'
-
-type DatabaseStatus = 'checking…' | 'up' | 'down' | 'unreachable'
+import { useGetLedgerQuery, useSyncBanksMutation, useUnlinkBankMutation } from './api/ledgerApi'
+import type { BankLink } from './api/schemas'
+import { AccountsList } from './components/AccountsList'
+import { LinkBankButton } from './components/LinkBankButton'
+import { TransactionsList } from './components/TransactionsList'
 
 function App() {
-  const [database, setDatabase] = useState<DatabaseStatus>('checking…')
+  const { data: ledger, isLoading, isError } = useGetLedgerQuery()
+  const [syncBanks, { isLoading: refreshing }] = useSyncBanksMutation()
+  const [unlinkBank] = useUnlinkBankMutation()
+  const [notice, setNotice] = useState<string | null>(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch('/api/health', { signal: controller.signal })
-      .then((response) => response.json())
-      .then((body: { database: 'up' | 'down' }) => setDatabase(body.database))
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          console.error('Health check failed', error)
-          setDatabase('unreachable')
-        }
-      })
-    return () => controller.abort()
-  }, [])
+  async function refresh() {
+    setNotice(null)
+    try {
+      await syncBanks().unwrap()
+    } catch {
+      setNotice('Refreshing failed. Try again in a minute.')
+    }
+  }
+
+  async function unlink(bankLink: BankLink) {
+    if (!window.confirm(`Unlink ${bankLink.institution_name}? Its accounts and transactions will be removed.`)) return
+    try {
+      await unlinkBank(bankLink.id).unwrap()
+    } catch {
+      setNotice(`Unlinking ${bankLink.institution_name} failed. Try again in a minute.`)
+    }
+  }
+
+  const linked = ledger !== undefined && ledger.bank_links.length > 0
 
   return (
     <main className="app">
-      <h1>MoneyThread</h1>
-      <p className={`status status-${database === 'up' ? 'up' : 'other'}`}>Database: {database}</p>
+      <header className="top">
+        <h1>MoneyThread</h1>
+        <div className="actions">
+          {linked && (
+            <button type="button" className="button" onClick={refresh} disabled={refreshing}>
+              {refreshing ? 'Refreshing…' : 'Refresh'}
+            </button>
+          )}
+          {ledger && <LinkBankButton onError={setNotice} />}
+        </div>
+      </header>
+
+      {notice && (
+        <p role="status" className="notice">
+          {notice}
+        </p>
+      )}
+
+      {isLoading && <p className="muted">Loading…</p>}
+
+      {isError && (
+        <p role="alert" className="notice">
+          Couldn't load your money. Check your connection and reload.
+        </p>
+      )}
+
+      {ledger && !linked && <p className="empty">Link a bank to see your accounts and transactions here.</p>}
+
+      {ledger && linked && (
+        <div className="ledger">
+          <AccountsList bankLinks={ledger.bank_links} accounts={ledger.accounts} onUnlink={unlink} />
+          <TransactionsList transactions={ledger.transactions} />
+        </div>
+      )}
     </main>
   )
 }

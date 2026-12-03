@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --project apps/api
-      - run: uv run --project apps/api pyright apps/api/src apps/api/tests
+      - run: uv run --project apps/api pyright apps/api/src apps/api/tests apps/api/migrations
       - run: uv run pytest
         working-directory: apps/api
 

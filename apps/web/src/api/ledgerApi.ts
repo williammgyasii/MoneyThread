@@ -1,0 +1,47 @@
+import { baseApi } from './baseApi'
+import {
+  ledgerSchema,
+  linkedBankSchema,
+  linkTokenSchema,
+  syncSummarySchema,
+  type Ledger,
+  type LinkBankRequest,
+  type SyncSummary,
+} from './schemas'
+import type { z } from 'zod'
+
+export const ledgerApi = baseApi.injectEndpoints({
+  endpoints: (build) => ({
+    getLedger: build.query<Ledger, void>({
+      query: () => ({ url: '/ledger', params: { limit: 200 } }),
+      responseSchema: ledgerSchema,
+      providesTags: ['Ledger'],
+    }),
+    createLinkToken: build.mutation<z.infer<typeof linkTokenSchema>, void>({
+      query: () => ({ url: '/link-token', method: 'POST' }),
+      responseSchema: linkTokenSchema,
+    }),
+    linkBank: build.mutation<z.infer<typeof linkedBankSchema>, LinkBankRequest>({
+      query: (body) => ({ url: '/bank-links', method: 'POST', body }),
+      responseSchema: linkedBankSchema,
+      invalidatesTags: ['Ledger'],
+    }),
+    syncBanks: build.mutation<SyncSummary, void>({
+      query: () => ({ url: '/bank-links/sync', method: 'POST' }),
+      responseSchema: syncSummarySchema,
+      invalidatesTags: ['Ledger'],
+    }),
+    unlinkBank: build.mutation<void, string>({
+      query: (bankLinkId) => ({ url: `/bank-links/${bankLinkId}`, method: 'DELETE' }),
+      invalidatesTags: ['Ledger'],
+    }),
+  }),
+})
+
+export const {
+  useGetLedgerQuery,
+  useCreateLinkTokenMutation,
+  useLinkBankMutation,
+  useSyncBanksMutation,
+  useUnlinkBankMutation,
+} = ledgerApi

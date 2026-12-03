@@ -1,0 +1,19 @@
+from typing import Protocol
+
+from moneythread.adapters.plaid_client import ExchangedToken, SyncPage
+
+
+class Plaid(Protocol):
+    async def create_link_token(self, *, user_id: str) -> str: ...
+
+    async def exchange_public_token(self, public_token: str) -> ExchangedToken: ...
+
+    async def sync_transactions(self, access_token: str, *, cursor: str | None) -> SyncPage: ...
+
+    async def remove_item(self, access_token: str) -> None: ...
+
+
+class Cipher(Protocol):
+    def encrypt(self, token: str) -> str: ...
+
+    def decrypt(self, sealed: str) -> str: ...

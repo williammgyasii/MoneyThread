@@ -1,9 +1,24 @@
-from fastapi import FastAPI
+import logging
 
-from moneythread.routes import health
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from moneythread.adapters.plaid_client import PlaidError
+from moneythread.routes import bank_links, health, ledger
+
+logger = logging.getLogger(__name__)
+
+
+async def plaid_failed(_request: Request, error: Exception) -> JSONResponse:
+    code = error.code if isinstance(error, PlaidError) else "UNKNOWN"
+    logger.warning("Plaid call failed: %s", code)
+    return JSONResponse({"detail": "The bank connection failed", "plaid_error": code}, status_code=502)
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="MoneyThread", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_exception_handler(PlaidError, plaid_failed)
     app.include_router(health.router)
+    app.include_router(bank_links.router)
+    app.include_router(ledger.router)
     return app

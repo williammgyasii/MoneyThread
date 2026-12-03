@@ -1,10 +1,23 @@
-import os
-import uuid
+import sys
 
-import httpx
+# The local Worker reloads on any change under src/, killing requests in flight; .pyc files
+# written there by a test run would count as changes.
+sys.dont_write_bytecode = True
+
+import os  # noqa: E402
+import uuid  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import httpx  # noqa: E402
 import pytest
+from alembic import command
+from alembic.config import Config
+
+from moneythread.adapters import users_store
+from moneythread.adapters.database import Database
 
 NEON_API = "https://console.neon.tech/api/v2"
+API_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -35,3 +48,34 @@ def neon_branch_url():
     finally:
         neon.delete(f"/projects/{project_id}/branches/{body['branch']['id']}").raise_for_status()
         neon.close()
+
+
+@pytest.fixture(scope="session")
+def migrated_database_url(neon_branch_url):
+    """The throwaway branch with every Alembic migration applied."""
+    config = Config(str(API_ROOT / "alembic.ini"))
+    previous = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = neon_branch_url
+    try:
+        command.upgrade(config, "head")
+    finally:
+        if previous is None:
+            os.environ.pop("DATABASE_URL")
+        else:
+            os.environ["DATABASE_URL"] = previous
+    return neon_branch_url
+
+
+@pytest.fixture
+def database(migrated_database_url):
+    return Database.from_url(migrated_database_url, ssl=True)
+
+
+@pytest.fixture
+def new_user(database):
+    """A user of their own, so tests sharing the branch never see each other's rows."""
+    async def create():
+        email = f"test-{uuid.uuid4().hex[:8]}@example.com"
+        return await database.run(lambda connection: users_store.get_or_create(connection, email))
+
+    return create

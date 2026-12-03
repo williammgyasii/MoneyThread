@@ -1,0 +1,20 @@
+import { defineConfig, devices } from '@playwright/test'
+
+// Runs against the local stack (`process-compose up`): web on :5173, API on :8787.
+export default defineConfig({
+  testDir: './e2e',
+  testMatch: '**/*.e2e.ts',
+  outputDir: './e2e/results',
+  fullyParallel: false,
+  workers: 1,
+  timeout: 90_000,
+  use: {
+    baseURL: 'http://localhost:5173',
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+  },
+  projects: [
+    { name: 'phone', use: { ...devices['iPhone 15'], browserName: 'chromium' } },
+    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
+  ],
+})

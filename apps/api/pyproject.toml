@@ -6,10 +6,13 @@ dependencies = [
     "fastapi",
     "sqlalchemy",
     "pg8000",
+    "cryptography",
+    "pyjwt",
 ]
 
 [dependency-groups]
 dev = [
+    "alembic",
     "workers-py",
     "workers-runtime-sdk",
     "pytest",

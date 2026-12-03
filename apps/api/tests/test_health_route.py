@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from moneythread.app import create_app
-from moneythread.routes.health import get_database
+from moneythread.routes.deps import get_database
 
 
 class ReachableDatabase:

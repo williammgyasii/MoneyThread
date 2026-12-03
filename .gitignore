@@ -30,3 +30,7 @@ crash.log
 
 # OS
 .DS_Store
+
+# Playwright
+e2e/results/
+playwright-report/

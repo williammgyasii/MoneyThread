@@ -2,6 +2,15 @@ output "hyperdrive_id" {
   value = cloudflare_hyperdrive_config.moneythread.id
 }
 
+output "smoke_check_client_id" {
+  value = cloudflare_zero_trust_access_service_token.smoke_check.client_id
+}
+
+output "smoke_check_client_secret" {
+  value     = cloudflare_zero_trust_access_service_token.smoke_check.client_secret
+  sensitive = true
+}
+
 output "hyperdrive_dev_id" {
   value = cloudflare_hyperdrive_config.moneythread_dev.id
 }

@@ -12,6 +12,19 @@ resource "cloudflare_zero_trust_access_policy" "owner" {
   include    = [{ email = { email = var.owner_email } }]
 }
 
+resource "cloudflare_zero_trust_access_service_token" "smoke_check" {
+  account_id = var.cloudflare_account_id
+  name       = "moneythread-smoke-check"
+  duration   = "8760h"
+}
+
+resource "cloudflare_zero_trust_access_policy" "smoke_check" {
+  account_id = var.cloudflare_account_id
+  name       = "MoneyThread smoke check"
+  decision   = "non_identity"
+  include    = [{ service_token = { token_id = cloudflare_zero_trust_access_service_token.smoke_check.id } }]
+}
+
 resource "cloudflare_zero_trust_access_application" "moneythread" {
   account_id                = var.cloudflare_account_id
   name                      = "MoneyThread"
@@ -23,5 +36,6 @@ resource "cloudflare_zero_trust_access_application" "moneythread" {
 
   policies = [
     { id = cloudflare_zero_trust_access_policy.owner.id, precedence = 1 },
+    { id = cloudflare_zero_trust_access_policy.smoke_check.id, precedence = 2 },
   ]
 }

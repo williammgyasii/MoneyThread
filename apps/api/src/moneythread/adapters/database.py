@@ -1,13 +1,14 @@
-import asyncio
 import ssl as tls
 
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.pool import NullPool
 
+from moneythread.adapters.polling_lock import PollingLock
+
 # Python Workers run synchronous drivers over async sockets; Cloudflare asks that
 # synchronous database calls be serialized.
-_database_lock = asyncio.Lock()
+_database_lock = PollingLock()
 
 
 class Database:
@@ -33,6 +34,6 @@ class Database:
         return cls(create_engine(parsed, poolclass=NullPool, connect_args=connect_args))
 
     async def ping(self) -> None:
-        async with _database_lock:
+        async with _database_lock.hold():
             with self._engine.connect() as connection:
                 connection.execute(text("select 1"))

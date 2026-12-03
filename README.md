@@ -26,10 +26,13 @@ cd ../web && npm install
 ## Run locally
 
 ```bash
-set -a; source ~/.config/moneythread/infra.env; set +a
-cd apps/api && npm run dev      # Worker on :8787, Neon dev branch through the dev Hyperdrive
-cd apps/web && npm run dev      # Vite on :5173, /api proxied to :8787
+brew install f1bonacc1/tap/process-compose   # once
+process-compose up
 ```
+
+`process-compose.yaml` starts the Worker on :8787 (Neon dev branch through the dev Hyperdrive) and, once
+`/api/health` answers, Vite on :5173 with `/api` proxied to the Worker. Already running in the background?
+`process-compose attach` opens its dashboard; `process-compose down` stops everything.
 
 ## Test
 

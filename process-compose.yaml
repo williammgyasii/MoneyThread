@@ -1,0 +1,38 @@
+# Local stack: `process-compose up` from the repo root.
+version: "0.5"
+
+processes:
+  api:
+    # The dev Hyperdrive is a remote binding, so wrangler needs the Cloudflare token.
+    command: bash -c 'set -a; source ~/.config/moneythread/infra.env; set +a; exec npm run dev'
+    working_dir: apps/api
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 8787
+        path: /api/health
+      initial_delay_seconds: 5
+      period_seconds: 5
+      timeout_seconds: 20
+      failure_threshold: 24
+    availability:
+      restart: on_failure
+      backoff_seconds: 5
+      max_restarts: 3
+
+  web:
+    command: npm run dev
+    working_dir: apps/web
+    depends_on:
+      api:
+        condition: process_healthy
+    readiness_probe:
+      http_get:
+        host: localhost
+        port: 5173
+        path: /
+      period_seconds: 5
+    availability:
+      restart: on_failure
+      backoff_seconds: 5
+      max_restarts: 3

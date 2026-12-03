@@ -26,6 +26,15 @@ async def test_when_a_link_token_is_created_then_it_is_for_this_user_and_transac
     assert "redirect_uri" not in payload
 
 
+async def test_when_a_link_token_is_created_then_liabilities_are_asked_for_without_being_required():
+    http = FakeHttp().answer(f"{SANDBOX}/link/token/create", {"link_token": "link-sandbox-1"})
+
+    await client(http).create_link_token(user_id="user-1")
+
+    _, _, payload = http.requests[0]
+    assert payload is not None and payload["optional_products"] == ["liabilities"]
+
+
 async def test_when_a_redirect_uri_is_set_then_link_tokens_carry_it_for_oauth_banks():
     http = FakeHttp().answer(f"{SANDBOX}/link/token/create", {"link_token": "link-sandbox-1"})
     oauth_client = PlaidClient(
@@ -100,6 +109,53 @@ async def test_when_plaid_answers_with_an_error_then_it_raises_with_plaids_code(
         await client(http).exchange_public_token("nonsense")
 
     assert raised.value.code == "INVALID_PUBLIC_TOKEN"
+
+
+async def test_when_liabilities_are_fetched_then_plaids_liabilities_come_back_with_every_account():
+    liabilities = {"credit": [{"account_id": "a1"}], "student": None, "mortgage": None}
+    http = FakeHttp().answer(f"{SANDBOX}/liabilities/get", {"accounts": [{"account_id": "a1"}], "liabilities": liabilities})
+
+    fetched = await client(http).get_liabilities("access-sandbox-1")
+
+    _, _, payload = http.requests[0]
+    assert payload is not None and payload["access_token"] == "access-sandbox-1"
+    assert (fetched.accounts, fetched.liabilities) == ([{"account_id": "a1"}], liabilities)
+
+
+async def test_when_a_bank_has_no_liabilities_then_plaids_code_is_raised():
+    http = FakeHttp().answer(
+        f"{SANDBOX}/liabilities/get",
+        {"error_code": "PRODUCTS_NOT_SUPPORTED", "error_message": "liabilities is not supported"},
+        status=400,
+    )
+
+    with pytest.raises(PlaidError) as raised:
+        await client(http).get_liabilities("access-sandbox-1")
+
+    assert raised.value.code == "PRODUCTS_NOT_SUPPORTED"
+
+
+async def test_when_recurring_transactions_are_fetched_then_money_in_and_out_come_back_apart():
+    http = FakeHttp().answer(
+        f"{SANDBOX}/transactions/recurring/get",
+        {"inflow_streams": [{"stream_id": "s-in"}], "outflow_streams": [{"stream_id": "s-out"}], "updated_datetime": "x"},
+    )
+
+    streams = await client(http).get_recurring_transactions("access-sandbox-1")
+
+    _, _, payload = http.requests[0]
+    assert payload is not None and payload["access_token"] == "access-sandbox-1"
+    assert (streams.inflow, streams.outflow) == ([{"stream_id": "s-in"}], [{"stream_id": "s-out"}])
+
+
+async def test_when_live_balances_are_fetched_then_the_accounts_come_back():
+    http = FakeHttp().answer(f"{SANDBOX}/accounts/balance/get", {"accounts": [{"account_id": "a1"}], "item": {}})
+
+    accounts = await client(http).get_balances("access-sandbox-1")
+
+    _, _, payload = http.requests[0]
+    assert payload is not None and payload["access_token"] == "access-sandbox-1"
+    assert accounts == [{"account_id": "a1"}]
 
 
 async def test_when_an_item_is_removed_then_plaid_is_told():

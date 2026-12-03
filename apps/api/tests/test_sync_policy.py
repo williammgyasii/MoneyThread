@@ -39,6 +39,12 @@ def test_when_a_transaction_is_mapped_then_dates_and_category_come_from_plaid():
     assert (record.category, record.category_detailed) == ("TRANSPORTATION", "TRANSPORTATION_TAXIS_AND_RIDE_SHARES")
 
 
+def test_when_plaid_sends_a_blank_merchant_name_then_the_transaction_has_none():
+    record = to_transaction_record(plaid_transaction("t1", merchant_name=""))
+
+    assert record.merchant_name is None
+
+
 def test_when_a_transaction_has_no_category_then_it_is_left_empty():
     record = to_transaction_record(plaid_transaction("t1", personal_finance_category=None))
 

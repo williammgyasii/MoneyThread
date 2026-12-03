@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from moneythread.adapters.plaid_client import PlaidError
-from moneythread.routes import bank_links, health, ledger
+from moneythread.routes import bank_links, health, ledger, money_details
 
 logger = logging.getLogger(__name__)
 
@@ -21,4 +21,5 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(bank_links.router)
     app.include_router(ledger.router)
+    app.include_router(money_details.router)
     return app

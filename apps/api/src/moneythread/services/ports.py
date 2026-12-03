@@ -1,6 +1,6 @@
-from typing import Protocol
+from typing import Any, Protocol
 
-from moneythread.adapters.plaid_client import ExchangedToken, SyncPage
+from moneythread.adapters.plaid_client import ExchangedToken, Liabilities, RecurringStreams, SyncPage
 
 
 class Plaid(Protocol):
@@ -9,6 +9,12 @@ class Plaid(Protocol):
     async def exchange_public_token(self, public_token: str) -> ExchangedToken: ...
 
     async def sync_transactions(self, access_token: str, *, cursor: str | None) -> SyncPage: ...
+
+    async def get_liabilities(self, access_token: str) -> Liabilities: ...
+
+    async def get_recurring_transactions(self, access_token: str) -> RecurringStreams: ...
+
+    async def get_balances(self, access_token: str) -> list[dict[str, Any]]: ...
 
     async def remove_item(self, access_token: str) -> None: ...
 

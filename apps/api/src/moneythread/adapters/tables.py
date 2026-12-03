@@ -12,7 +12,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 metadata = MetaData(
     naming_convention={
@@ -75,8 +75,53 @@ accounts = Table(
     Column("current_balance", MONEY),
     Column("available_balance", MONEY),
     Column("iso_currency_code", Text),
+    # When the balance was asked of the bank live; empty when it is the one Plaid cached at the last sync.
+    Column("balance_as_of", DateTime(timezone=True)),
     _timestamp("updated_at"),
     Index(None, "bank_link_id"),
+)
+
+liabilities = Table(
+    "liabilities",
+    metadata,
+    _id(),
+    Column("account_id", UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, unique=True),
+    Column("kind", Text, nullable=False),
+    # Amounts due and paid, as Plaid reports them: positive.
+    Column("minimum_payment", MONEY),
+    Column("next_payment_due_date", Date),
+    Column("last_statement_balance", MONEY),
+    Column("last_payment_amount", MONEY),
+    Column("last_payment_date", Date),
+    Column("interest_rate_percent", Numeric(7, 3)),
+    Column("is_overdue", Boolean),
+    Column("details", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    _timestamp("updated_at"),
+)
+
+recurring_streams = Table(
+    "recurring_streams",
+    metadata,
+    _id(),
+    _owner("account_id", "accounts"),
+    Column("plaid_stream_id", Text, nullable=False, unique=True),
+    Column("direction", Text, nullable=False),
+    Column("description", Text, nullable=False),
+    Column("merchant_name", Text),
+    Column("frequency", Text, nullable=False),
+    # Money in is positive, money out is negative, like transactions.
+    Column("average_amount", MONEY, nullable=False),
+    Column("last_amount", MONEY, nullable=False),
+    Column("iso_currency_code", Text),
+    Column("first_date", Date, nullable=False),
+    Column("last_date", Date, nullable=False),
+    Column("predicted_next_date", Date),
+    Column("is_active", Boolean, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("category", Text),
+    Column("category_detailed", Text),
+    _timestamp("updated_at"),
+    Index(None, "account_id"),
 )
 
 transactions = Table(

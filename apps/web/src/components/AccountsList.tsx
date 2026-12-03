@@ -1,4 +1,5 @@
 import type { Account, BankLink } from '../api/schemas'
+import { formatMoment } from '../dates'
 import { formatBalance } from '../money'
 
 type Props = {
@@ -31,7 +32,11 @@ export function AccountsList({ bankLinks, accounts, onUnlink }: Props) {
                 <li key={account.id} className="row">
                   <span className="row-main">
                     <span>{account.mask ? `${account.name} ••${account.mask}` : account.name}</span>
-                    <span className="row-sub">{account.subtype ?? account.type}</span>
+                    <span className="row-sub">
+                      {[account.subtype ?? account.type, account.balance_as_of && `as of ${formatMoment(account.balance_as_of)}`]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
                   </span>
                   <span className={`money ${Number(account.current_balance) < 0 ? 'out' : ''}`}>
                     {formatBalance(account.current_balance, account.iso_currency_code)}

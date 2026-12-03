@@ -32,6 +32,19 @@ class SyncPage:
     update_status: str | None
 
 
+@dataclass(frozen=True)
+class Liabilities:
+    # Every account on the bank, loans included: /transactions/sync leaves out accounts with no transactions.
+    accounts: list[dict[str, Any]]
+    liabilities: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class RecurringStreams:
+    inflow: list[dict[str, Any]]
+    outflow: list[dict[str, Any]]
+
+
 class PlaidClient:
     """The few Plaid endpoints we use, as JSON over HTTPS (Plaid's SDK doesn't run on Workers)."""
 
@@ -50,6 +63,8 @@ class PlaidClient:
             "country_codes": ["US"],
             "user": {"client_user_id": user_id},
             "products": ["transactions"],
+            # Optional: a bank with no credit cards or loans still links.
+            "optional_products": ["liabilities"],
             "transactions": {"days_requested": 730},
         }
         # OAuth banks (Chase, Capital One…) send the person back here; Plaid only accepts URIs
@@ -77,6 +92,19 @@ class PlaidClient:
             has_more=body["has_more"],
             update_status=body.get("transactions_update_status"),
         )
+
+    async def get_liabilities(self, access_token: str) -> Liabilities:
+        body = await self._post("/liabilities/get", {"access_token": access_token})
+        return Liabilities(accounts=body["accounts"], liabilities=body["liabilities"])
+
+    async def get_recurring_transactions(self, access_token: str) -> RecurringStreams:
+        body = await self._post("/transactions/recurring/get", {"access_token": access_token})
+        return RecurringStreams(inflow=body["inflow_streams"], outflow=body["outflow_streams"])
+
+    async def get_balances(self, access_token: str) -> list[dict[str, Any]]:
+        """Live balances, asked of the bank now (charged per call), not the ones cached at the last sync."""
+        body = await self._post("/accounts/balance/get", {"access_token": access_token})
+        return body["accounts"]
 
     async def remove_item(self, access_token: str) -> None:
         await self._post("/item/remove", {"access_token": access_token})

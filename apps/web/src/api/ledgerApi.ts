@@ -10,6 +10,9 @@ import {
 } from './schemas'
 import type { z } from 'zod'
 
+// Linking, refreshing and unlinking change everything a bank feeds: its ledger, bills and recurring money.
+const BANK_DATA = ['Ledger', 'Liabilities', 'Recurring'] as const
+
 export const ledgerApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
     getLedger: build.query<Ledger, void>({
@@ -24,16 +27,16 @@ export const ledgerApi = baseApi.injectEndpoints({
     linkBank: build.mutation<z.infer<typeof linkedBankSchema>, LinkBankRequest>({
       query: (body) => ({ url: '/bank-links', method: 'POST', body }),
       responseSchema: linkedBankSchema,
-      invalidatesTags: ['Ledger'],
+      invalidatesTags: [...BANK_DATA],
     }),
     syncBanks: build.mutation<SyncSummary, void>({
       query: () => ({ url: '/bank-links/sync', method: 'POST' }),
       responseSchema: syncSummarySchema,
-      invalidatesTags: ['Ledger'],
+      invalidatesTags: [...BANK_DATA],
     }),
     unlinkBank: build.mutation<void, string>({
       query: (bankLinkId) => ({ url: `/bank-links/${bankLinkId}`, method: 'DELETE' }),
-      invalidatesTags: ['Ledger'],
+      invalidatesTags: [...BANK_DATA],
     }),
   }),
 })

@@ -3,7 +3,9 @@ import './App.css'
 import { useGetLedgerQuery, useSyncBanksMutation, useUnlinkBankMutation } from './api/ledgerApi'
 import type { BankLink } from './api/schemas'
 import { AccountsList } from './components/AccountsList'
+import { BillsList } from './components/BillsList'
 import { LinkBankButton } from './components/LinkBankButton'
+import { RecurringList } from './components/RecurringList'
 import { TransactionsList } from './components/TransactionsList'
 
 function App() {
@@ -64,7 +66,11 @@ function App() {
 
       {ledger && linked && (
         <div className="ledger">
-          <AccountsList bankLinks={ledger.bank_links} accounts={ledger.accounts} onUnlink={unlink} />
+          <div className="column">
+            <AccountsList bankLinks={ledger.bank_links} accounts={ledger.accounts} onUnlink={unlink} />
+            <BillsList />
+            <RecurringList />
+          </div>
           <TransactionsList transactions={ledger.transactions} />
         </div>
       )}

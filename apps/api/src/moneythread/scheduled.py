@@ -23,6 +23,10 @@ async def run_scheduled_sync(env) -> SyncReport | None:
         "scheduled_sync_finished",
         synced=len(report.synced),
         failed=[{"bank_link_id": str(bank_link_id), "plaid_error": code} for bank_link_id, code in report.failed],
+        unavailable=[
+            {"bank_link_id": str(bank_link_id), "product": product, "plaid_error": code}
+            for bank_link_id, product, code in report.unavailable
+        ],
         upserted=report.total.upserted,
         removed=report.total.removed,
     )

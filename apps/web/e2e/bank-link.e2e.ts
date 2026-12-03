@@ -21,7 +21,7 @@ test.beforeAll(async () => {
   api = await request.newContext({ baseURL: API })
   const plaid = await request.newContext()
   const created = await plaid.post('https://sandbox.plaid.com/sandbox/public_token/create', {
-    data: { ...plaidCredentials(), institution_id: FIRST_PLATYPUS, initial_products: ['transactions'] },
+    data: { ...plaidCredentials(), institution_id: FIRST_PLATYPUS, initial_products: ['transactions', 'liabilities'] },
   })
   expect(created.ok()).toBeTruthy()
   const linked = await api.post('/api/bank-links', {
@@ -60,6 +60,38 @@ test('WHEN a bank is linked THEN its accounts and transactions show, money out n
   await expect(transactions.filter({ hasText: /-\$/ }).first()).toBeVisible()
 
   await page.screenshot({ path: info.outputPath('ledger.png'), fullPage: true })
+})
+
+test('WHEN balances were asked of the bank live THEN each account says as of when', async ({ page }) => {
+  await page.goto('/')
+
+  const accounts = page.getByRole('region', { name: 'Accounts' })
+  await expect(accounts.getByText(/as of [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M/).first()).toBeVisible()
+})
+
+test('WHEN the bank has cards and loans THEN Bills shows each with when it is due, the minimum and the rate', async ({ page }, info) => {
+  await page.goto('/')
+
+  const bills = page.getByRole('region', { name: 'Bills' }).getByRole('listitem')
+  await expect(bills.first()).toBeVisible()
+  await expect(bills.filter({ hasText: 'Credit card' }).filter({ hasText: /Due [A-Z][a-z]{2} \d{1,2}/ }).filter({ hasText: /min \$[\d,]+\.\d\d/ }).filter({ hasText: /% APR/ }).first()).toBeVisible()
+  await expect(bills.filter({ hasText: 'Student loan' }).filter({ hasText: /% interest/ }).first()).toBeVisible()
+  await expect(bills.filter({ hasText: 'Mortgage' }).first()).toBeVisible()
+
+  await page.getByRole('region', { name: 'Bills' }).screenshot({ path: info.outputPath('bills.png') })
+})
+
+test('WHEN money comes and goes on a schedule THEN Recurring shows it with the monthly totals', async ({ page }, info) => {
+  await page.goto('/')
+
+  const recurring = page.getByRole('region', { name: 'Recurring' })
+  await expect(recurring.getByText(/^In \+?\$[\d,]+\.\d\d a month$/)).toBeVisible()
+  await expect(recurring.getByText(/^Out -?\$[\d,]+\.\d\d a month$/)).toBeVisible()
+  const streams = recurring.getByRole('listitem')
+  await expect(streams.first()).toBeVisible()
+  await expect(streams.filter({ hasText: /Weekly|Every 2 weeks|Twice a month|Monthly|Yearly|Irregular/ }).first()).toBeVisible()
+
+  await recurring.screenshot({ path: info.outputPath('recurring.png') })
 })
 
 test('WHEN Link a bank is pressed THEN Plaid Link opens', async ({ page }) => {

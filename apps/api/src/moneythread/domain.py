@@ -1,7 +1,11 @@
 from dataclasses import dataclass
 import datetime as dt
 from decimal import Decimal
+from typing import Any, Literal
 from uuid import UUID
+
+LiabilityKind = Literal["credit", "student", "mortgage"]
+StreamDirection = Literal["inflow", "outflow"]
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,86 @@ class AccountView:
     current_balance: Decimal | None
     available_balance: Decimal | None
     iso_currency_code: str | None
+    balance_as_of: dt.datetime | None
+
+
+@dataclass(frozen=True)
+class LiabilityRecord:
+    """A credit card's or loan's bill, as Plaid reports it: amounts due and paid are positive."""
+
+    plaid_account_id: str
+    kind: LiabilityKind
+    minimum_payment: Decimal | None
+    next_payment_due_date: dt.date | None
+    last_statement_balance: Decimal | None
+    last_payment_amount: Decimal | None
+    last_payment_date: dt.date | None
+    interest_rate_percent: Decimal | None
+    is_overdue: bool | None
+    details: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class LiabilityView:
+    account_id: UUID
+    account_name: str
+    mask: str | None
+    institution_name: str
+    kind: str
+    minimum_payment: Decimal | None
+    next_payment_due_date: dt.date | None
+    last_statement_balance: Decimal | None
+    interest_rate_percent: Decimal | None
+    is_overdue: bool | None
+    iso_currency_code: str | None
+
+
+@dataclass(frozen=True)
+class RecurringStreamRecord:
+    """Money that comes in or goes out on a schedule; money in is positive, like transactions."""
+
+    plaid_stream_id: str
+    plaid_account_id: str
+    direction: StreamDirection
+    description: str
+    merchant_name: str | None
+    frequency: str
+    average_amount: Decimal
+    last_amount: Decimal
+    iso_currency_code: str | None
+    first_date: dt.date
+    last_date: dt.date
+    predicted_next_date: dt.date | None
+    is_active: bool
+    status: str
+    category: str | None
+    category_detailed: str | None
+
+
+@dataclass(frozen=True)
+class RecurringStreamView:
+    id: UUID
+    account_name: str
+    direction: str
+    description: str
+    merchant_name: str | None
+    frequency: str
+    average_amount: Decimal
+    monthly_amount: Decimal | None
+    iso_currency_code: str | None
+    last_date: dt.date
+    predicted_next_date: dt.date | None
+    category: str | None
+    category_detailed: str | None
+    # Money moving between your own accounts (a card payment, savings): listed, but not in the totals.
+    is_transfer: bool
+
+
+@dataclass(frozen=True)
+class Recurring:
+    streams: list[RecurringStreamView]
+    monthly_in: Decimal
+    monthly_out: Decimal
 
 
 @dataclass(frozen=True)

@@ -84,6 +84,41 @@
   }
 }
 
+.column {
+  display: grid;
+  /* minmax(0, …): long names truncate instead of widening the column past its track. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  min-width: 0;
+}
+
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0 0 0.5rem;
+  color: #94a3b8;
+  font-size: 0.875rem;
+}
+
+.badge {
+  margin-left: 0.5rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.25rem;
+  font-size: 0.75rem;
+  vertical-align: middle;
+}
+
+.badge.overdue {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.badge.transfer {
+  background: #334155;
+  color: #cbd5e1;
+}
+
 .panel {
   padding: 1rem;
   border-radius: 0.75rem;

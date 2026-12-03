@@ -36,5 +36,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
+    // Times show in the reader's zone; tests read them in New York's, on any machine.
+    env: { TZ: 'America/New_York' },
   },
 })

@@ -6,11 +6,20 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from moneythread.adapters import ledger_store
+from moneythread.adapters import ledger_store, liabilities_store, recurring_store
 from moneythread.adapters.database import Database
 from moneythread.adapters.plaid_client import PlaidError
-from moneythread.domain import AccountRecord, BankLink, SyncChanges, TransactionRecord
+from moneythread.domain import (
+    AccountRecord,
+    BankLink,
+    LiabilityRecord,
+    RecurringStreamRecord,
+    SyncChanges,
+    TransactionRecord,
+)
+from moneythread.services.liabilities import to_liability_records
 from moneythread.services.ports import Cipher, Plaid
+from moneythread.services.recurring import to_recurring_stream_records
 
 CENTS = Decimal("0.01")
 OWED_ACCOUNT_TYPES = {"credit", "loan"}
@@ -27,6 +36,13 @@ class SyncSummary:
     removed: int
 
 
+@dataclass(frozen=True)
+class BankSync:
+    summary: SyncSummary
+    # Plaid products this bank refused, with Plaid's code: {"liabilities": "PRODUCTS_NOT_SUPPORTED"}.
+    unavailable: dict[str, str]
+
+
 def to_transaction_record(plaid: dict[str, Any]) -> TransactionRecord:
     category = plaid.get("personal_finance_category") or {}
     return TransactionRecord(
@@ -35,7 +51,8 @@ def to_transaction_record(plaid: dict[str, Any]) -> TransactionRecord:
         date=date.fromisoformat(plaid["date"]),
         authorized_date=date.fromisoformat(plaid["authorized_date"]) if plaid.get("authorized_date") else None,
         name=plaid["name"],
-        merchant_name=plaid.get("merchant_name"),
+        # Plaid sometimes sends "" for no merchant.
+        merchant_name=plaid.get("merchant_name") or None,
         # Plaid reports money out as positive; we store money in as positive.
         amount=-_money(plaid["amount"]),
         iso_currency_code=plaid.get("iso_currency_code"),
@@ -81,7 +98,7 @@ async def sync_bank_link(
     *,
     wait_for_first_data: bool = False,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-) -> SyncSummary:
+) -> BankSync:
     access_token = cipher.decrypt(link.access_token_encrypted)
     changes, status = await collect_changes(plaid, access_token, cursor=link.sync_cursor)
     waits = FIRST_SYNC_WAITS if wait_for_first_data else 0
@@ -89,14 +106,66 @@ async def sync_bank_link(
         waits -= 1
         await sleep(FIRST_SYNC_WAIT_SECONDS)
         changes, status = await collect_changes(plaid, access_token, cursor=link.sync_cursor)
-    await database.run(lambda connection: ledger_store.apply_sync(connection, link.id, changes))
-    return SyncSummary(accounts=len(changes.accounts), upserted=len(changes.upserts), removed=len(changes.removed_ids))
+    details = await fetch_bank_details(plaid, access_token)
+
+    def save(connection) -> None:
+        ledger_store.apply_sync(connection, link.id, changes)
+        ledger_store.save_accounts(connection, link.id, details.other_accounts, live=False)
+        # Last, so the live balances win over the cached ones just written.
+        if details.live_balances is not None:
+            ledger_store.save_accounts(connection, link.id, details.live_balances, live=True)
+        if details.liabilities is not None:
+            liabilities_store.replace_for_bank(connection, link.id, details.liabilities)
+        if details.recurring is not None:
+            recurring_store.replace_for_bank(connection, link.id, details.recurring)
+
+    await database.run(save)
+    summary = SyncSummary(accounts=len(changes.accounts), upserted=len(changes.upserts), removed=len(changes.removed_ids))
+    return BankSync(summary=summary, unavailable=details.unavailable)
+
+
+@dataclass(frozen=True)
+class BankDetails:
+    """What Plaid knows beyond transactions; None where Plaid refused it, so what we have is kept."""
+
+    live_balances: list[AccountRecord] | None
+    # Accounts the transaction sync leaves out (loans have no transactions), with their cached balances.
+    other_accounts: list[AccountRecord]
+    liabilities: list[LiabilityRecord] | None
+    recurring: list[RecurringStreamRecord] | None
+    unavailable: dict[str, str]
+
+
+async def fetch_bank_details(plaid: Plaid, access_token: str) -> BankDetails:
+    """Asks for each on its own: a bank with no loans still gets its balances and subscriptions."""
+    unavailable: dict[str, str] = {}
+
+    async def attempt(product: str, call: Callable[[], Awaitable[Any]]) -> Any:
+        try:
+            return await call()
+        except PlaidError as error:
+            unavailable[product] = error.code
+            return None
+
+    balances, liabilities, recurring = await asyncio.gather(
+        attempt("balance", lambda: plaid.get_balances(access_token)),
+        attempt("liabilities", lambda: plaid.get_liabilities(access_token)),
+        attempt("recurring", lambda: plaid.get_recurring_transactions(access_token)),
+    )
+    return BankDetails(
+        live_balances=None if balances is None else [to_account_record(account) for account in balances],
+        other_accounts=[] if liabilities is None else [to_account_record(account) for account in liabilities.accounts],
+        liabilities=None if liabilities is None else to_liability_records(liabilities.liabilities),
+        recurring=None if recurring is None else to_recurring_stream_records(recurring),
+        unavailable=unavailable,
+    )
 
 
 @dataclass(frozen=True)
 class SyncReport:
     synced: list[UUID]
     failed: list[tuple[UUID, str]]
+    unavailable: list[tuple[UUID, str, str]]
     total: SyncSummary
 
 
@@ -104,20 +173,23 @@ async def sync_bank_links(plaid: Plaid, cipher: Cipher, database: Database, link
     """Syncs each bank on its own: one bank Plaid refuses doesn't keep the others stale."""
     synced: list[UUID] = []
     failed: list[tuple[UUID, str]] = []
+    unavailable: list[tuple[UUID, str, str]] = []
     total = SyncSummary(accounts=0, upserted=0, removed=0)
     for link in links:
         try:
-            summary = await sync_bank_link(plaid, cipher, database, link)
+            bank_sync = await sync_bank_link(plaid, cipher, database, link)
         except PlaidError as error:
             failed.append((link.id, error.code))
             continue
         synced.append(link.id)
+        unavailable.extend((link.id, product, code) for product, code in bank_sync.unavailable.items())
+        summary = bank_sync.summary
         total = SyncSummary(
             accounts=total.accounts + summary.accounts,
             upserted=total.upserted + summary.upserted,
             removed=total.removed + summary.removed,
         )
-    return SyncReport(synced=synced, failed=failed, total=total)
+    return SyncReport(synced=synced, failed=failed, unavailable=unavailable, total=total)
 
 
 async def _collect_once(plaid: Plaid, access_token: str, cursor: str | None) -> tuple[SyncChanges, str | None]:

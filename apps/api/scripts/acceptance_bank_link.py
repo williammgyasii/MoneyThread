@@ -28,7 +28,7 @@ def sandbox_public_token() -> str:
             "client_id": os.environ["PLAID_CLIENT_ID"],
             "secret": os.environ["PLAID_SECRET"],
             "institution_id": FIRST_PLATYPUS,
-            "initial_products": ["transactions"],
+            "initial_products": ["transactions", "liabilities"],
         },
         timeout=60,
     )
@@ -79,10 +79,53 @@ def main() -> None:
         )
         check("  AND every amount is exact cents", all(t["amount"].count(".") == 1 and len(t["amount"].split(".")[1]) == 2 for t in transactions))
 
+        check(
+            "WHEN balances were asked of the bank live THEN each account says when",
+            all(a["balance_as_of"] for a in accounts),
+            ", ".join(f"{a['name']} {a['balance_as_of']}" for a in accounts[:2]),
+        )
+
+        def my_bills() -> list[dict]:
+            names = {a["id"] for a in accounts}
+            return [b for b in api.get("/api/liabilities").json()["liabilities"] if b["account_id"] in names]
+
+        bills = my_bills()
+        check(
+            "WHEN bills are listed THEN the bank's credit card, student loan and mortgage are there",
+            {b["kind"] for b in bills} == {"credit", "student", "mortgage"},
+            ", ".join(f"{b['kind']} min {b['minimum_payment']} due {b['next_payment_due_date']} at {b['interest_rate_percent']}%" for b in bills),
+        )
+        check(
+            "  AND minimums are exact cents and rates are plain numbers",
+            all(b["minimum_payment"] is None or Decimal(b["minimum_payment"]) >= 0 for b in bills)
+            and all(b["interest_rate_percent"] is None or Decimal(b["interest_rate_percent"]) >= 0 for b in bills),
+        )
+
+        recurring = api.get("/api/recurring")
+        body_recurring = recurring.json()
+        streams = body_recurring["streams"]
+        monthly = [
+            Decimal(s["monthly_amount"]) for s in streams if s["monthly_amount"] is not None and not s["is_transfer"]
+        ]
+        transfers = sum(1 for s in streams if s["is_transfer"])
+        check(
+            "WHEN recurring money is listed THEN every stream says whether it is a transfer",
+            all(isinstance(s["is_transfer"], bool) for s in streams),
+            f"{transfers} of {len(streams)} are transfers",
+        )
+        check(
+            "WHEN recurring money is listed THEN the monthly totals add up from its streams, leaving transfers out",
+            recurring.status_code == 200
+            and Decimal(body_recurring["monthly_in"]) == sum((m for m in monthly if m > 0), Decimal("0"))
+            and Decimal(body_recurring["monthly_out"]) == sum((m for m in monthly if m < 0), Decimal("0")),
+            f"{len(streams)} streams, in {body_recurring['monthly_in']}, out {body_recurring['monthly_out']}",
+        )
+
         refreshed = api.post("/api/bank-links/sync")
         check("WHEN the bank is refreshed THEN the API answers 200", refreshed.status_code == 200, str(refreshed.json()))
         again = api.get("/api/ledger", params={"limit": 500}).json()["transactions"]
         check("  AND nothing is duplicated", len({t["id"] for t in again}) == len(again) and len(again) >= len(transactions))
+        check("  AND each account still has one bill", sorted(b["kind"] for b in my_bills()) == sorted(b["kind"] for b in bills))
 
         check(
             "  AND the link shows when it last synced",
@@ -105,6 +148,8 @@ def main() -> None:
         check("WHEN the bank is unlinked THEN the API answers 204", unlinked.status_code == 204, str(unlinked.status_code))
         left = [a for a in api.get("/api/ledger").json()["accounts"] if a["bank_link_id"] == bank_link_id]
         check("  AND its accounts are gone", left == [])
+        left_bills = [b for b in api.get("/api/liabilities").json()["liabilities"] if b["institution_name"] == "First Platypus Bank"]
+        check("  AND its bills are gone", left_bills == [])
 
 
 if __name__ == "__main__":

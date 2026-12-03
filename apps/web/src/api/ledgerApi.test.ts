@@ -16,6 +16,7 @@ const goodLedger = {
       current_balance: '-410.00',
       available_balance: null,
       iso_currency_code: 'USD',
+      balance_as_of: '2026-12-03T06:04:00+00:00',
     },
   ],
   transactions: [
@@ -90,6 +91,12 @@ describe('ledger responses are checked before the page sees them', () => {
     answer({ ...goodLedger, accounts: [{ ...goodLedger.accounts[0], current_balance: null }] })
 
     expect((await loadLedger()).isSuccess).toBe(true)
+  })
+
+  it('WHEN a balance time is not a moment in time THEN the load fails', async () => {
+    answer({ ...goodLedger, accounts: [{ ...goodLedger.accounts[0], balance_as_of: 'this morning' }] })
+
+    expect((await loadLedger()).isError).toBe(true)
   })
 
   it('WHEN the link token answer has no token THEN linking fails', async () => {

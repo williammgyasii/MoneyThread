@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Provider } from 'react-redux'
 import App from './App'
-import type { Account, BankLink, Ledger, Transaction } from './api/schemas'
+import type { Account, BankLink, Ledger, Liability, Recurring, RecurringStream, Transaction } from './api/schemas'
 import { makeStore } from './store/store'
 
 type PlaidConfig = { token: string | null; receivedRedirectUri?: string; onSuccess: (t: string, m: unknown) => void }
@@ -33,6 +33,7 @@ const checking: Account = {
   current_balance: '110.00',
   available_balance: '100.00',
   iso_currency_code: 'USD',
+  balance_as_of: null,
 }
 
 const creditCard: Account = {
@@ -69,7 +70,65 @@ const payroll: Transaction = {
   category: 'INCOME',
 }
 
+const cardBill: Liability = {
+  account_id: 'a-2',
+  account_name: 'Plaid Credit Card',
+  mask: '3333',
+  institution_name: 'First Platypus Bank',
+  kind: 'credit',
+  minimum_payment: '35.00',
+  next_payment_due_date: '2026-12-04',
+  last_statement_balance: '640.50',
+  interest_rate_percent: '29.99',
+  is_overdue: false,
+  iso_currency_code: 'USD',
+}
+
+const netflix: RecurringStream = {
+  id: 'rs-1',
+  account_name: 'Plaid Checking',
+  direction: 'outflow',
+  description: 'NETFLIX.COM',
+  merchant_name: 'Netflix',
+  frequency: 'MONTHLY',
+  average_amount: '-15.49',
+  monthly_amount: '-15.49',
+  iso_currency_code: 'USD',
+  last_date: '2026-11-15',
+  predicted_next_date: '2026-12-15',
+  category: 'ENTERTAINMENT',
+  is_transfer: false,
+}
+
+const cardPayment: RecurringStream = {
+  ...netflix,
+  id: 'rs-3',
+  description: 'CREDIT CARD PAYMENT',
+  merchant_name: null,
+  average_amount: '-640.50',
+  monthly_amount: '-640.50',
+  category: 'LOAN_PAYMENTS',
+  is_transfer: true,
+}
+
+const pay: RecurringStream = {
+  ...netflix,
+  id: 'rs-2',
+  direction: 'inflow',
+  description: 'PAYROLL',
+  merchant_name: null,
+  frequency: 'BIWEEKLY',
+  average_amount: '2500.00',
+  monthly_amount: '5416.67',
+  predicted_next_date: null,
+  category: 'INCOME',
+}
+
+const nothingRecurs: Recurring = { streams: [], monthly_in: '0.00', monthly_out: '0.00' }
+
 let ledger: Ledger
+let liabilities: unknown
+let recurring: Recurring
 let calls: string[]
 let bodies: Record<string, unknown>
 
@@ -97,6 +156,8 @@ function fakeApi(options: { failWith?: number } = {}) {
       if (options.failWith) return json({ detail: 'boom' }, options.failWith)
       if (call === 'GET /api/me') return json({ email: 'williammgyasii@gmail.com' })
       if (call.startsWith('GET /api/ledger')) return json(ledger)
+      if (call === 'GET /api/liabilities') return json(liabilities)
+      if (call === 'GET /api/recurring') return json(recurring)
       if (call === 'POST /api/link-token') return json({ link_token: 'link-sandbox-1' })
       if (call === 'POST /api/bank-links') {
         ledger = { bank_links: [platypus], accounts: [checking, creditCard], transactions: [uber, payroll] }
@@ -114,6 +175,8 @@ function fakeApi(options: { failWith?: number } = {}) {
 
 beforeEach(() => {
   ledger = { bank_links: [], accounts: [], transactions: [] }
+  liabilities = { liabilities: [] }
+  recurring = nothingRecurs
   calls = []
   bodies = {}
   plaid.opened = []
@@ -211,7 +274,7 @@ describe('App', () => {
     expect(rows[1]).toHaveTextContent('+$2,500.00')
   })
 
-  it('WHEN you press Refresh THEN it syncs the banks and reloads the lists', async () => {
+  it('WHEN you press Refresh THEN it syncs the banks and reloads the lists, bills and recurring', async () => {
     ledger = { bank_links: [platypus], accounts: [checking], transactions: [uber] }
     fakeApi()
     renderApp()
@@ -220,6 +283,142 @@ describe('App', () => {
 
     await waitFor(() => expect(calls).toContain('POST /api/bank-links/sync'))
     await waitFor(() => expect(calls.filter((c) => c.startsWith('GET /api/ledger'))).toHaveLength(2))
+    await waitFor(() => expect(calls.filter((c) => c === 'GET /api/liabilities')).toHaveLength(2))
+    await waitFor(() => expect(calls.filter((c) => c === 'GET /api/recurring')).toHaveLength(2))
+  })
+
+  it('WHEN a balance was asked of the bank live THEN the account says as of when', async () => {
+    ledger = { bank_links: [platypus], accounts: [{ ...checking, balance_as_of: '2026-12-03T06:04:00Z' }], transactions: [] }
+    fakeApi()
+    renderApp()
+
+    const accounts = await screen.findByRole('region', { name: 'Accounts' })
+    expect(within(accounts).getByText(/as of Dec 3, 1:04 AM/)).toBeInTheDocument()
+  })
+
+  it('WHEN a balance is the one cached at the last sync THEN no time is claimed for it', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking], transactions: [] }
+    fakeApi()
+    renderApp()
+
+    const accounts = await screen.findByRole('region', { name: 'Accounts' })
+    expect(within(accounts).queryByText(/as of/)).not.toBeInTheDocument()
+  })
+
+  it('WHEN a card has a bill THEN Bills shows when it is due, the minimum and the APR', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking, creditCard], transactions: [] }
+    liabilities = { liabilities: [cardBill] }
+    fakeApi()
+    renderApp()
+
+    const bills = await screen.findByRole('region', { name: 'Bills' })
+    const [bill] = within(bills).getAllByRole('listitem')
+    expect(bill).toHaveTextContent('Plaid Credit Card ••3333')
+    expect(bill).toHaveTextContent('First Platypus Bank')
+    expect(bill).toHaveTextContent('Due Dec 4')
+    expect(bill).toHaveTextContent('min $35.00')
+    expect(bill).toHaveTextContent('29.99% APR')
+    expect(bill).toHaveTextContent('$640.50')
+    expect(bill).not.toHaveTextContent('Overdue')
+  })
+
+  it('WHEN a bill is overdue THEN it says so', async () => {
+    ledger = { bank_links: [platypus], accounts: [creditCard], transactions: [] }
+    liabilities = { liabilities: [{ ...cardBill, is_overdue: true }] }
+    fakeApi()
+    renderApp()
+
+    const bills = await screen.findByRole('region', { name: 'Bills' })
+    expect(within(bills).getByText('Overdue')).toBeInTheDocument()
+  })
+
+  it('WHEN a loan has a bill THEN it says what kind of loan and its interest rate', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking], transactions: [] }
+    liabilities = {
+      liabilities: [{ ...cardBill, kind: 'student', account_name: 'Plaid Student Loan', mask: '7777', interest_rate_percent: '5.25' }],
+    }
+    fakeApi()
+    renderApp()
+
+    const [loan] = within(await screen.findByRole('region', { name: 'Bills' })).getAllByRole('listitem')
+    expect(loan).toHaveTextContent('Student loan')
+    expect(loan).toHaveTextContent('5.25% interest')
+  })
+
+  it('WHEN no account has a bill THEN there is no Bills section', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking], transactions: [] }
+    fakeApi()
+    renderApp()
+
+    await screen.findByRole('region', { name: 'Accounts' })
+    await waitFor(() => expect(calls).toContain('GET /api/liabilities'))
+    expect(screen.queryByRole('region', { name: 'Bills' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN money comes and goes on a schedule THEN Recurring lists it, how often, and the monthly totals', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking], transactions: [] }
+    recurring = { streams: [pay, netflix], monthly_in: '5416.67', monthly_out: '-15.49' }
+    fakeApi()
+    renderApp()
+
+    const section = await screen.findByRole('region', { name: 'Recurring' })
+    await within(section).findByText('Netflix')
+    expect(section).toHaveTextContent('In +$5,416.67 a month')
+    expect(section).toHaveTextContent('Out -$15.49 a month')
+    const [payRow, netflixRow] = within(section).getAllByRole('listitem')
+    expect(payRow).toHaveTextContent('PAYROLL')
+    expect(payRow).toHaveTextContent('Every 2 weeks')
+    expect(payRow).toHaveTextContent('+$2,500.00')
+    expect(netflixRow).toHaveTextContent('Monthly')
+    expect(netflixRow).toHaveTextContent('next Dec 15')
+    expect(netflixRow).toHaveTextContent('-$15.49')
+    expect(netflixRow).not.toHaveTextContent('Transfer')
+  })
+
+  it('WHEN a stream only moves money between your own accounts THEN it is marked Transfer and the totals say transfers are left out', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking], transactions: [] }
+    recurring = { streams: [cardPayment, netflix], monthly_in: '0.00', monthly_out: '-15.49' }
+    fakeApi()
+    renderApp()
+
+    const section = await screen.findByRole('region', { name: 'Recurring' })
+    const [cardRow] = await within(section).findAllByRole('listitem')
+    expect(cardRow).toHaveTextContent('CREDIT CARD PAYMENT')
+    expect(within(cardRow).getByText('Transfer')).toHaveClass('badge')
+    expect(section).toHaveTextContent('Out -$15.49 a month')
+    expect(section).toHaveTextContent('Transfers between your accounts are not counted')
+  })
+
+  it('WHEN no stream is a transfer THEN the totals carry no transfer note', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking], transactions: [] }
+    recurring = { streams: [netflix], monthly_in: '0.00', monthly_out: '-15.49' }
+    fakeApi()
+    renderApp()
+
+    const section = await screen.findByRole('region', { name: 'Recurring' })
+    await within(section).findByText('Netflix')
+    expect(section).not.toHaveTextContent('Transfers between your accounts')
+  })
+
+  it('WHEN nothing recurs yet THEN Recurring says Plaid needs more history', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking], transactions: [] }
+    fakeApi()
+    renderApp()
+
+    const section = await screen.findByRole('region', { name: 'Recurring' })
+    expect(await within(section).findByText(/needs a few months of transactions/i)).toBeInTheDocument()
+  })
+
+  it('WHEN the bills answer has the wrong shape THEN the rest of the page still shows and Bills says it could not load', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking], transactions: [uber] }
+    liabilities = { liabilities: [{ ...cardBill, minimum_payment: 35 }] }
+    fakeApi()
+    renderApp()
+
+    const bills = await screen.findByRole('region', { name: 'Bills' })
+    expect(await within(bills).findByText(/couldn.t load your bills/i)).toBeInTheDocument()
+    expect(screen.getByText('Uber')).toBeInTheDocument()
+    expect(screen.queryByText('min 35')).not.toBeInTheDocument()
   })
 
   it('WHEN you unlink a bank and confirm THEN it disappears', async () => {

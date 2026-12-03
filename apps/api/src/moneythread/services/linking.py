@@ -42,9 +42,9 @@ async def link_bank(
             access_token_encrypted=sealed,
         )
     )
-    sync = await sync_bank_link(plaid, cipher, database, bank_link, wait_for_first_data=True, **sync_options)
+    bank_sync = await sync_bank_link(plaid, cipher, database, bank_link, wait_for_first_data=True, **sync_options)
     synced = await database.run(lambda connection: bank_links_store.get_for_user(connection, user.id, bank_link.id))
-    return LinkedBank(bank_link=synced or bank_link, sync=sync)
+    return LinkedBank(bank_link=synced or bank_link, sync=bank_sync.summary)
 
 
 async def unlink_bank(plaid: Plaid, cipher: Cipher, database: Database, user: User, bank_link_id: UUID) -> bool:

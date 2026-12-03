@@ -1,7 +1,6 @@
 import type { Transaction } from '../api/schemas'
+import { formatDay } from '../dates'
 import { formatAmount, formatCategory } from '../money'
-
-const dayFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 export function TransactionsList({ transactions }: { transactions: Transaction[] }) {
   return (
@@ -16,7 +15,7 @@ export function TransactionsList({ transactions }: { transactions: Transaction[]
             const details = [formatCategory(transaction.category), transaction.account_name, transaction.pending ? 'Pending' : null]
             return (
               <li key={transaction.id} className="row">
-                <span className="row-date">{dayFormat.format(new Date(`${transaction.date}T00:00:00Z`))}</span>
+                <span className="row-date">{formatDay(transaction.date)}</span>
                 <span className="row-main">
                   <span>{transaction.merchant_name ?? transaction.name}</span>
                   <span className="row-sub">{details.filter(Boolean).join(' · ')}</span>

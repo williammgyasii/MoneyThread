@@ -5,18 +5,23 @@ from sqlalchemy import Connection, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from moneythread.adapters.tables import accounts, bank_links, transactions
-from moneythread.domain import AccountView, SyncChanges, TransactionView
+from moneythread.domain import AccountRecord, AccountView, SyncChanges, TransactionView
 
 
-def apply_sync(connection: Connection, bank_link_id: UUID, changes: SyncChanges) -> None:
-    """Applies one sync's changes and moves the link's cursor, in the caller's transaction."""
-    _upsert_accounts(connection, bank_link_id, changes)
-    account_ids = {
+def account_ids_for_bank(connection: Connection, bank_link_id: UUID) -> dict[str, UUID]:
+    """Our account ids by Plaid's, for one bank."""
+    return {
         row.plaid_account_id: row.id
         for row in connection.execute(
             select(accounts.c.plaid_account_id, accounts.c.id).where(accounts.c.bank_link_id == bank_link_id)
         )
     }
+
+
+def apply_sync(connection: Connection, bank_link_id: UUID, changes: SyncChanges) -> None:
+    """Applies one sync's changes and moves the link's cursor, in the caller's transaction."""
+    save_accounts(connection, bank_link_id, changes.accounts, live=False)
+    account_ids = account_ids_for_bank(connection, bank_link_id)
     _upsert_transactions(connection, account_ids, changes)
     if changes.removed_ids and account_ids:
         connection.execute(
@@ -29,6 +34,35 @@ def apply_sync(connection: Connection, bank_link_id: UUID, changes: SyncChanges)
         update(bank_links)
         .where(bank_links.c.id == bank_link_id)
         .values(sync_cursor=changes.next_cursor, last_synced_at=func.now())
+    )
+
+
+def save_accounts(connection: Connection, bank_link_id: UUID, records: list[AccountRecord], *, live: bool) -> None:
+    """Adds or updates the bank's accounts; `live` balances were asked of the bank just now and get the time."""
+    if not records:
+        return
+    balance_as_of = func.now() if live else None
+    statement = insert(accounts).values(
+        [{**asdict(account), "bank_link_id": bank_link_id, "balance_as_of": balance_as_of} for account in records]
+    )
+    excluded = statement.excluded
+    connection.execute(
+        statement.on_conflict_do_update(
+            index_elements=[accounts.c.plaid_account_id],
+            set_={
+                "name": excluded.name,
+                "official_name": excluded.official_name,
+                "mask": excluded.mask,
+                "type": excluded.type,
+                "subtype": excluded.subtype,
+                "current_balance": excluded.current_balance,
+                "available_balance": excluded.available_balance,
+                "iso_currency_code": excluded.iso_currency_code,
+                "balance_as_of": excluded.balance_as_of,
+                "updated_at": func.now(),
+            },
+            where=accounts.c.bank_link_id == excluded.bank_link_id,
+        )
     )
 
 
@@ -45,6 +79,7 @@ def list_accounts(connection: Connection, user_id: UUID) -> list[AccountView]:
             accounts.c.current_balance,
             accounts.c.available_balance,
             accounts.c.iso_currency_code,
+            accounts.c.balance_as_of,
         )
         .join(bank_links, accounts.c.bank_link_id == bank_links.c.id)
         .where(bank_links.c.user_id == user_id)
@@ -74,32 +109,6 @@ def list_transactions(connection: Connection, user_id: UUID, *, limit: int) -> l
         .limit(limit)
     )
     return [TransactionView(**row._mapping) for row in connection.execute(statement)]
-
-
-def _upsert_accounts(connection: Connection, bank_link_id: UUID, changes: SyncChanges) -> None:
-    if not changes.accounts:
-        return
-    statement = insert(accounts).values(
-        [{**asdict(account), "bank_link_id": bank_link_id} for account in changes.accounts]
-    )
-    excluded = statement.excluded
-    connection.execute(
-        statement.on_conflict_do_update(
-            index_elements=[accounts.c.plaid_account_id],
-            set_={
-                "name": excluded.name,
-                "official_name": excluded.official_name,
-                "mask": excluded.mask,
-                "type": excluded.type,
-                "subtype": excluded.subtype,
-                "current_balance": excluded.current_balance,
-                "available_balance": excluded.available_balance,
-                "iso_currency_code": excluded.iso_currency_code,
-                "updated_at": func.now(),
-            },
-            where=accounts.c.bank_link_id == excluded.bank_link_id,
-        )
-    )
 
 
 def _upsert_transactions(connection: Connection, account_ids: dict[str, UUID], changes: SyncChanges) -> None:

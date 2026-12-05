@@ -1,0 +1,31 @@
+---
+description: Every report and explanation ends with where the information came from and what to read next
+alwaysApply: true
+---
+
+# Reports teach
+
+William is still learning AI and coding, and wants to be able to find new material himself. So every report,
+explanation or design discussion leaves him with the sources and a path to learn more, not just the answer.
+
+## In every report
+
+- **Explain the why** in plain words before the jargon. A new term gets one sentence of meaning the first time it appears.
+- **Sources:** the pages the answer came from, as markdown links, each with one line on what it says.
+- **Read next:** 1–3 resources to go deeper, each with the exact part that matters ("ch. 3, on chunking",
+ "the 'Hybrid search' section"). Mix the kinds: official docs, a paper, a hands-on tutorial or talk.
+- **Where to look for news:** for a fast-moving topic, name where new work shows up (the tool's changelog, the
+ authors' blog, arXiv listings), so he can keep finding it himself.
+
+## Keep it honest
+
+- Only link a page that was opened or found this session (`check-docs-first.mdc`).
+- Mark what's established versus new and still debated.
+- Short is fine: two good links beat ten.
+
+```
+❌ "Use RAG with chunking." (no meaning, no source, nothing to read)
+✅ "RAG: look up relevant passages first, then hand them to the model with the question.
+ Source: Lewis et al. 2020 (arXiv), the paper that named it. Read next: the pgvector README, 'Indexing'.
+ New work: the LlamaIndex blog and changelog."
+```

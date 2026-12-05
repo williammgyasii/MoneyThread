@@ -1,0 +1,30 @@
+---
+description: MoneyThread is where William learns to build AI on real data; check current docs before explaining or choosing any AI technique
+alwaysApply: true
+---
+
+# Check the docs first
+
+MoneyThread is William's money advisor, and also where he learns to build AI on top of real data: embeddings,
+vector databases, RAG, agents, and whatever new technique comes next. The field moves monthly, so memory goes stale fast.
+
+## Before explaining a term or picking an approach
+
+- Look it up first (web search, the official docs, the paper) in the same turn. Don't answer from memory alone.
+- Prefer primary sources: the tool's own docs (pgvector, Neon, Cloudflare Vectorize / Workers AI, OpenAI,
+ Anthropic, LangChain, LlamaIndex), the paper that introduced the idea (arXiv), the authors' engineering blog.
+- Say what you checked and when: "pgvector README, v0.8, read today", so it's clear how fresh the answer is.
+- Memory and the docs disagree: the docs win, and say what changed.
+- Can't find a source: say so plainly, and say how to find out. Never invent a URL, a version or an API.
+
+## Before building with it
+
+- Check the version we'd install against its changelog: deprecated options, renamed APIs, new defaults.
+- New technique: compare 2–3 current options (what each is good at, cost, what runs on Workers and Neon), then
+ discuss before coding (user rules: methodology first).
+
+```
+❌ "HNSW is the default index in pgvector, here's the SQL" (from memory, no source)
+✅ Checked the pgvector README today → HNSW and IVFFlat both supported, HNSW needs no training step →
+ trade-offs listed, source linked, then we pick
+```

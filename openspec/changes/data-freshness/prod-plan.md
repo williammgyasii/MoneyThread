@@ -2,11 +2,12 @@
 
 ## Migrations, in order
 
-- [ ] `0006_data_freshness.py`: adds `transactions.first_seen_at` bare, then gives it `DEFAULT now()` (two statements,
+- [x] `0006_data_freshness.py`: adds `transactions.first_seen_at` bare, then gives it `DEFAULT now()` (two statements,
   so rows already stored stay null and no table rewrite); adds `bank_links.plaid_checked_at` and
   `users.transactions_seen_at`, both nullable. Run before the deploy with `DATABASE_URL=<prod> uv run alembic upgrade head`.
   The old Worker never names these columns. Dev (prod-copy): done 12-05; 4,111 rows, all `first_seen_at` null.
-- [ ] Goes after `0005` (transactions-table). Both can run in the same release, in order.
+- [x] Goes after `0005` (transactions-table). Both can run in the same release, in order. Prod 12-05: 0003 → 0007,
+  Worker `ac461961` deployed by hand, smoke check passed.
 
 ## Data
 

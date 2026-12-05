@@ -1,15 +1,19 @@
 from dataclasses import asdict
+import datetime as dt
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from moneythread.banks import linking
+from moneythread.banks import linking, webhooks
 from moneythread.banks.models import BankLink
+from moneythread.banks.plaid_client import PlaidError
 from moneythread.banks.ports import Cipher, Plaid
+from moneythread.banks.webhook_verification import WebhookRejected
 from moneythread.config import Settings
 from moneythread.deps import get_cipher, get_current_user, get_database, get_plaid, get_settings
 from moneythread.platform.database import Database
+from moneythread.platform.logs import log
 from moneythread.platform.models import User
 
 router = APIRouter(prefix="/api")
@@ -76,6 +80,36 @@ async def sync_bank_links(
     database: Database = Depends(get_database),
 ) -> dict:
     return asdict(await linking.sync_all(plaid, cipher, database, user))
+
+
+@router.post("/plaid/webhook")
+async def plaid_webhook(
+    request: Request,
+    background: BackgroundTasks,
+    plaid: Plaid = Depends(get_plaid),
+    cipher: Cipher = Depends(get_cipher),
+    database: Database = Depends(get_database),
+) -> Response:
+    """Plaid's only way in without Cloudflare Access, so nothing happens until its signature checks out.
+
+    Plaid waits 10 seconds for the answer; the sync runs after it (the Worker keeps it alive with waitUntil).
+    Plaid retries 5xx answers and gives up on 401.
+    """
+    try:
+        webhook = await webhooks.accept(
+            plaid,
+            body=await request.body(),
+            verification=request.headers.get("plaid-verification"),
+            now=dt.datetime.now(dt.UTC),
+        )
+    except WebhookRejected as error:
+        log("plaid_webhook_rejected", reason=str(error))
+        raise HTTPException(401, "Not a webhook from Plaid") from error
+    except PlaidError as error:
+        log("plaid_webhook_key_unavailable", plaid_error=error.code)
+        raise HTTPException(503, "Plaid's signing key is unavailable") from error
+    background.add_task(webhooks.act, plaid, cipher, database, webhook)
+    return Response(status_code=200)
 
 
 @router.get("/bank-links/{bank_link_id}/logo")

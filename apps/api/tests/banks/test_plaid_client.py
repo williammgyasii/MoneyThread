@@ -231,3 +231,47 @@ async def test_when_an_institution_has_no_logo_then_none_comes_back():
 
     assert (branding.logo, branding.primary_color, branding.url) == (None, None, None)
 
+
+
+async def test_when_a_webhook_key_is_asked_for_then_plaid_is_asked_by_key_id_and_the_jwk_comes_back():
+    jwk = {"alg": "ES256", "kid": "key-1", "kty": "EC", "crv": "P-256", "x": "x", "y": "y", "expired_at": None}
+    http = FakeHttp().answer(f"{SANDBOX}/webhook_verification_key/get", {"key": jwk, "request_id": "r1"})
+
+    key = await client(http).get_webhook_verification_key("key-1")
+
+    _, url, payload = http.requests[0]
+    assert url == f"{SANDBOX}/webhook_verification_key/get" and payload is not None and payload["key_id"] == "key-1"
+    assert key == jwk
+
+
+async def test_when_a_webhook_address_is_set_then_link_tokens_carry_it():
+    http = FakeHttp().answer(f"{SANDBOX}/link/token/create", {"link_token": "link-sandbox-1"})
+    with_webhook = PlaidClient(
+        client_id="client-1", secret="secret-1", environment="sandbox", http=http,
+        webhook_url="https://app.moneythread.org/api/plaid/webhook",
+    )
+
+    await with_webhook.create_link_token(user_id="user-1")
+
+    _, _, payload = http.requests[0]
+    assert payload is not None and payload["webhook"] == "https://app.moneythread.org/api/plaid/webhook"
+
+
+async def test_when_no_webhook_address_is_set_then_link_tokens_carry_none():
+    http = FakeHttp().answer(f"{SANDBOX}/link/token/create", {"link_token": "link-sandbox-1"})
+
+    await client(http).create_link_token(user_id="user-1")
+
+    _, _, payload = http.requests[0]
+    assert payload is not None and "webhook" not in payload
+
+
+async def test_when_an_items_webhook_is_updated_then_plaid_gets_the_token_and_the_address():
+    http = FakeHttp().answer(f"{SANDBOX}/item/webhook/update", {"item": {}, "request_id": "r1"})
+
+    await client(http).update_item_webhook("access-sandbox-1", "https://app.moneythread.org/api/plaid/webhook")
+
+    _, url, payload = http.requests[0]
+    assert url == f"{SANDBOX}/item/webhook/update" and payload is not None
+    assert payload["access_token"] == "access-sandbox-1"
+    assert payload["webhook"] == "https://app.moneythread.org/api/plaid/webhook"

@@ -2,7 +2,7 @@ import datetime as dt
 from typing import Any
 
 from moneythread.banks.models import InstitutionBranding
-from moneythread.banks.plaid_client import ExchangedToken, Liabilities, RecurringStreams, SyncPage
+from moneythread.banks.plaid_client import ExchangedToken, Liabilities, PlaidError, RecurringStreams, SyncPage
 
 NO_LIABILITIES = Liabilities(accounts=[], liabilities={"credit": None, "student": None, "mortgage": None})
 
@@ -108,6 +108,7 @@ class FakePlaid:
         balances: list[dict[str, Any]] | Exception | None = None,
         institution: InstitutionBranding | Exception | None = None,
         checked_at: dt.datetime | Exception | None = None,
+        webhook_keys: dict[str, dict[str, Any]] | Exception | None = None,
     ):
         self._sync_pages = list(sync_pages or [])
         self._item_id = item_id
@@ -121,6 +122,9 @@ class FakePlaid:
         self._balances = [] if balances is None else balances
         self._institution = InstitutionBranding(logo=None, primary_color=None, url=None) if institution is None else institution
         self._checked_at = checked_at
+        self.webhook_keys = {} if webhook_keys is None else webhook_keys
+        self.webhook_key_calls: list[str] = []
+        self.webhooks_set: list[tuple[str, str]] = []
         self.institution_calls: list[str] = []
         self.sync_cursors: list[str | None] = []
         self.removed_tokens: list[str] = []
@@ -169,3 +173,13 @@ class FakePlaid:
         if self._remove_error:
             raise self._remove_error
         self.removed_tokens.append(access_token)
+
+    async def get_webhook_verification_key(self, key_id: str) -> dict[str, Any]:
+        self.webhook_key_calls.append(key_id)
+        keys = _answer(self.webhook_keys)
+        if key_id not in keys:
+            raise PlaidError("INVALID_WEBHOOK_VERIFICATION_KEY_ID", "invalid key_id provided")
+        return keys[key_id]
+
+    async def update_item_webhook(self, access_token: str, webhook_url: str) -> None:
+        self.webhooks_set.append((access_token, webhook_url))

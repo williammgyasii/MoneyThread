@@ -62,6 +62,12 @@ def get_for_user(connection: Connection, user_id: UUID, bank_link_id: UUID) -> B
     return _bank_link(row) if row else None
 
 
+def by_item_id(connection: Connection, plaid_item_id: str) -> BankLink | None:
+    statement = select(*_columns).where(bank_links.c.plaid_item_id == plaid_item_id)
+    row = connection.execute(statement).one_or_none()
+    return _bank_link(row) if row else None
+
+
 def logo_for_user(connection: Connection, user_id: UUID, bank_link_id: UUID) -> str | None:
     statement = select(bank_links.c.logo).where(bank_links.c.user_id == user_id, bank_links.c.id == bank_link_id)
     return connection.execute(statement).scalar_one_or_none()

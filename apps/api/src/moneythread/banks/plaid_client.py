@@ -50,13 +50,23 @@ class RecurringStreams:
 class PlaidClient:
     """The few Plaid endpoints we use, as JSON over HTTPS (Plaid's SDK doesn't run on Workers)."""
 
-    def __init__(self, *, client_id: str, secret: str, environment: str, http: Http, redirect_uri: str | None = None):
+    def __init__(
+        self,
+        *,
+        client_id: str,
+        secret: str,
+        environment: str,
+        http: Http,
+        redirect_uri: str | None = None,
+        webhook_url: str | None = None,
+    ):
         if environment not in BASE_URLS:
             raise ValueError(f"Unknown Plaid environment: {environment}")
         self._base_url = BASE_URLS[environment]
         self._credentials = {"client_id": client_id, "secret": secret}
         self._http = http
         self._redirect_uri = redirect_uri
+        self._webhook_url = webhook_url
 
     async def create_link_token(self, *, user_id: str) -> str:
         payload: dict[str, Any] = {
@@ -73,6 +83,8 @@ class PlaidClient:
         # registered in its dashboard.
         if self._redirect_uri:
             payload["redirect_uri"] = self._redirect_uri
+        if self._webhook_url:
+            payload["webhook"] = self._webhook_url
         body = await self._post("/link/token/create", payload)
         return body["link_token"]
 
@@ -126,6 +138,14 @@ class PlaidClient:
 
     async def remove_item(self, access_token: str) -> None:
         await self._post("/item/remove", {"access_token": access_token})
+
+    async def get_webhook_verification_key(self, key_id: str) -> dict[str, Any]:
+        """The public key (a JWK) Plaid signed a webhook with."""
+        body = await self._post("/webhook_verification_key/get", {"key_id": key_id})
+        return body["key"]
+
+    async def update_item_webhook(self, access_token: str, webhook_url: str) -> None:
+        await self._post("/item/webhook/update", {"access_token": access_token, "webhook": webhook_url})
 
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         response = await self._http.post_json(f"{self._base_url}{path}", {**self._credentials, **payload})

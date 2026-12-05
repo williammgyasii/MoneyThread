@@ -19,6 +19,8 @@ class Settings:
     dev_user_email: str | None
     # On for a laptop running against a copy of prod: its tokens are real, so linking and unlinking stay on the live site.
     bank_links_locked: bool = False
+    # Where Plaid posts webhooks for banks linked from here; none on a laptop without a tunnel.
+    plaid_webhook_url: str | None = None
 
 
 def _read(env, name: str) -> str | None:
@@ -38,6 +40,7 @@ def settings_from_env(env) -> Settings:
         access_audience=_read(env, "ACCESS_AUD"),
         dev_user_email=_read(env, "DEV_USER_EMAIL"),
         bank_links_locked=_read(env, "LOCK_BANK_LINKS") == "1",
+        plaid_webhook_url=_read(env, "PLAID_WEBHOOK_URL"),
     )
 
 
@@ -50,6 +53,7 @@ def plaid_from_settings(settings: Settings) -> PlaidClient | None:
         environment=settings.plaid_environment,
         http=http,
         redirect_uri=settings.plaid_redirect_uri,
+        webhook_url=settings.plaid_webhook_url,
     )
 
 

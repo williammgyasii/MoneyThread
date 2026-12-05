@@ -25,6 +25,8 @@
   "vars": {
     "PLAID_ENV": "production",
     "PLAID_REDIRECT_URI": "https://app.moneythread.org/oauth-return",
+    // Banks linked here tell Plaid to post webhooks to this Worker (Access lets this one path through).
+    "PLAID_WEBHOOK_URL": "https://app.moneythread.org/api/plaid/webhook",
     "ACCESS_TEAM_DOMAIN": "sparkling-lab-3436.cloudflareaccess.com",
     "ACCESS_AUD": "006efd2dc922454b4b228777e5bb154b907c37ad585efb82f9e1ae24fc25c2fd"
   },

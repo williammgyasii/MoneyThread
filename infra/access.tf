@@ -25,6 +25,26 @@ resource "cloudflare_zero_trust_access_policy" "smoke_check" {
   include    = [{ service_token = { token_id = cloudflare_zero_trust_access_service_token.smoke_check.id } }]
 }
 
+# Plaid can't sign in, so its webhook address skips Access. The more specific path wins over the
+# app's (Cloudflare "Application paths"); the Worker refuses anything without Plaid's signature.
+resource "cloudflare_zero_trust_access_policy" "plaid_webhook" {
+  account_id = var.cloudflare_account_id
+  name       = "Plaid webhooks"
+  decision   = "bypass"
+  include    = [{ everyone = {} }]
+}
+
+resource "cloudflare_zero_trust_access_application" "plaid_webhook" {
+  account_id = var.cloudflare_account_id
+  name       = "MoneyThread Plaid webhooks"
+  type       = "self_hosted"
+  domain     = "${var.app_hostname}/api/plaid/webhook"
+
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.plaid_webhook.id, precedence = 1 },
+  ]
+}
+
 resource "cloudflare_zero_trust_access_application" "moneythread" {
   account_id                = var.cloudflare_account_id
   name                      = "MoneyThread"

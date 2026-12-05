@@ -34,6 +34,18 @@ async def test_when_every_bank_is_listed_then_it_includes_every_users_banks(data
     assert {first.id, second.id} <= {bank_link.id for bank_link in listed}
 
 
+async def test_when_a_bank_is_looked_up_by_its_plaid_item_then_that_link_comes_back(database, new_user):
+    user = await new_user()
+    suffix = unique("by-item")
+    linked = await a_bank_link(database, user, suffix)
+
+    found = await database.run(lambda connection: bank_links_store.by_item_id(connection, f"item-{suffix}"))
+    missing = await database.run(lambda connection: bank_links_store.by_item_id(connection, "item-nobody-holds"))
+
+    assert found is not None and found.id == linked.id
+    assert missing is None
+
+
 async def test_when_the_same_email_signs_in_twice_then_it_is_the_same_user(database):
     email = f"{unique('same')}@example.com"
 

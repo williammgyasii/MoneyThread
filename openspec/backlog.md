@@ -4,7 +4,7 @@ Ideas William has raised, in the order he wants them. Each becomes an OpenSpec c
 
 ## 1. History starts on Nov 23, 2026 (built 12-05, change `history-start`)
 
-Done on prod-copy (4,113 → 132 rows). Prod waits for the release: `history-start/prod-plan.md`.
+Done on prod-copy (4,113 → 132 rows). Prod 12-05: migrated and the day set; the old rows go at the first sync.
 
 ## 2. Your own categories, grouped as income and expense (raised 12-05, to explore)
 
@@ -26,10 +26,11 @@ Open questions:
 - Start from Plaid's categories and rename and group them, or start from a short list of his own?
 - Does an edit survive Plaid changing the row later (the sync overwrites `category` today)?
 
-## 3. Plaid webhooks (deferred from data-freshness)
+## 3. Plaid webhooks (built 12-05, change `plaid-webhooks`; prod waits for the release)
 
 `SYNC_UPDATES_AVAILABLE`, so new rows arrive without waiting for the 6-hour cron. Needs a public endpoint and
-Plaid's signed-JWT check.
+Plaid's signed-JWT check. Plaid checks each bank 1–4 times a day on its own schedule (Transactions overview,
+"Transactions updates"), so no cron time lines up with it.
 
 ## Also open
 

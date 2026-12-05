@@ -3,8 +3,13 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from moneythread.adapters.plaid_client import PlaidError
-from moneythread.routes import bank_links, dashboard, health, insights, ledger, money_details
+from moneythread.accounts import routes as accounts_routes
+from moneythread.banks import routes as banks_routes
+from moneythread.banks.plaid_client import PlaidError
+from moneythread.health import routes as health_routes
+from moneythread.home import routes as home_routes
+from moneythread.planning import routes as planning_routes
+from moneythread.transactions import routes as transactions_routes
 
 logger = logging.getLogger(__name__)
 
@@ -18,10 +23,10 @@ async def plaid_failed(_request: Request, error: Exception) -> JSONResponse:
 def create_app() -> FastAPI:
     app = FastAPI(title="MoneyThread", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_exception_handler(PlaidError, plaid_failed)
-    app.include_router(health.router)
-    app.include_router(bank_links.router)
-    app.include_router(ledger.router)
-    app.include_router(money_details.router)
-    app.include_router(dashboard.router)
-    app.include_router(insights.router)
+    app.include_router(health_routes.router)
+    app.include_router(banks_routes.router)
+    app.include_router(accounts_routes.router)
+    app.include_router(planning_routes.router)
+    app.include_router(home_routes.router)
+    app.include_router(transactions_routes.router)
     return app

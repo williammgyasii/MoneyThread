@@ -1,0 +1,21 @@
+schema: spec-driven
+
+context: |
+  MoneyThread is William's personal money advisor, and where he learns to build AI on real data.
+  - API: Python FastAPI on a Cloudflare Worker (apps/api), Neon Postgres, Plaid. Web: React 19 + Vite PWA
+    (apps/web), RTK Query, Zod, Tailwind v4, shadcn on Base UI, TanStack Table. One Worker serves both,
+    so the web and the API deploy together.
+  - One folder per area, the same names in the API and the web: banks, accounts, transactions, home,
+    planning, health. Shared code: `platform` (API) and `lib` (web). Import rules are tests
+    (apps/api/tests/test_import_rules.py, apps/web/src/importRules.test.ts).
+  - Money is a string of cents on the wire; money in is positive, money out negative.
+  - Local stack: process-compose (API :8787, web :5173). MONEYTHREAD_DATA=prod-copy runs on the Neon
+    branch `prod-copy`, which reads prod and never writes it; Refresh syncs the real banks into the copy.
+  - TDD: failing test first. Browser scenarios are Playwright specs in apps/web/e2e.
+  - Never commit, push or open a PR without William's word. Never print secrets or money data from prod.
+
+rules:
+  proposal:
+    - Open with the story (As a / I want / so that), a cast of named examples, rules and open questions.
+  tasks:
+    - Groups are thin slices with API and web leaves side by side; each group can be tried in the browser.

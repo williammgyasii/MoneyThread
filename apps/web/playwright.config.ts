@@ -12,6 +12,8 @@ export default defineConfig({
     baseURL: 'http://localhost:5173',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    // Watch runs slow each step down so a person can follow along.
+    launchOptions: { slowMo: Number(process.env.SLOW_MO ?? 0) },
   },
   projects: [
     { name: 'phone', use: { ...devices['iPhone 15'], browserName: 'chromium' } },

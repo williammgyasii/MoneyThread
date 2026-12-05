@@ -1,0 +1,100 @@
+"""The folder rules, read from each file's imports: an area keeps its stores to itself, and the layers point one way."""
+
+import ast
+from pathlib import Path
+
+import pytest
+
+PACKAGE = Path(__file__).parents[1] / "src" / "moneythread"
+AREAS = ["accounts", "banks", "health", "home", "planning", "transactions"]
+
+# Each place one area reads or writes another's tables, and why. Adding a line is a design decision.
+CROSS_AREA_STORES = {
+    ("accounts.ledger", "banks.bank_links_store"): "the accounts page lists each bank with its accounts",
+    ("banks.syncing", "home.snapshots_store"): "a sync keeps today's balances for the net worth history",
+    ("banks.syncing", "planning.liabilities_store"): "a sync writes the bank's bills",
+    ("banks.syncing", "planning.recurring_store"): "a sync writes the bank's recurring payments",
+    ("home.calendar", "planning.liabilities_store"): "the calendar shows when bills are due",
+    ("home.calendar", "planning.recurring_store"): "the calendar shows when recurring payments land",
+    ("home.dashboard", "accounts.accounts_store"): "net worth adds up the accounts' balances",
+    ("home.net_worth_history", "accounts.accounts_store"): "the history walks back from today's balances",
+    ("planning.liabilities_store", "banks.sync_store"): "Plaid's account ids are turned into ours",
+    ("planning.recurring_store", "banks.sync_store"): "Plaid's account ids are turned into ours",
+}
+
+
+def module_name(path: Path) -> str:
+    return ".".join(path.relative_to(PACKAGE).with_suffix("").parts)
+
+
+def imported_modules(path: Path) -> set[str]:
+    """Every moneythread module the file imports, without the `moneythread.` prefix."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("moneythread."):
+            parent = node.module.removeprefix("moneythread.")
+            found.add(parent)
+            # `from moneythread.banks import sync_store` names a module; `import account_ids_for_bank` doesn't.
+            found.update(f"{parent}.{a.name}" for a in node.names if is_module(f"{parent}.{a.name}"))
+        elif isinstance(node, ast.Import):
+            found.update(a.name.removeprefix("moneythread.") for a in node.names if a.name.startswith("moneythread."))
+    return found
+
+
+def is_module(dotted: str) -> bool:
+    return PACKAGE.joinpath(*dotted.split(".")).with_suffix(".py").is_file()
+
+
+def area_files(*areas: str) -> list[Path]:
+    return sorted(path for area in areas for path in (PACKAGE / area).glob("*.py") if path.name != "__init__.py")
+
+
+def is_store(module: str) -> bool:
+    return module.endswith("_store")
+
+
+def area_of(module: str) -> str:
+    return module.split(".")[0]
+
+
+@pytest.mark.parametrize("area", [*AREAS, "platform"])
+def test_each_area_is_a_folder(area: str):
+    assert (PACKAGE / area / "__init__.py").is_file()
+
+
+def test_an_area_reaches_another_areas_store_only_where_listed():
+    reaches = {
+        (module_name(path), target)
+        for path in area_files(*AREAS)
+        for target in imported_modules(path)
+        if is_store(target) and area_of(target) in AREAS and area_of(target) != area_of(module_name(path))
+    }
+
+    assert reaches - CROSS_AREA_STORES.keys() == set()
+
+
+def test_every_listed_reach_is_still_used():
+    used = {(module_name(path), target) for path in area_files(*AREAS) for target in imported_modules(path)}
+
+    assert CROSS_AREA_STORES.keys() - used == set()
+
+
+def test_platform_knows_no_area():
+    for path in area_files("platform"):
+        assert {area_of(target) for target in imported_modules(path)} & set(AREAS) == set(), module_name(path)
+
+
+def test_models_and_stores_never_reach_up_to_routes_or_use_cases():
+    for path in area_files(*AREAS, "platform"):
+        name = module_name(path)
+        if not (name.endswith(".models") or is_store(name)):
+            continue
+        for target in imported_modules(path):
+            allowed = target.endswith(".models") or is_store(target) or target.startswith("platform.")
+            assert allowed, f"{name} imports {target}"
+
+
+def test_only_routes_use_the_request_wiring():
+    for path in area_files(*AREAS):
+        if path.stem != "routes":
+            assert "deps" not in imported_modules(path), module_name(path)

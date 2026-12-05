@@ -1,0 +1,37 @@
+import dataclasses
+import datetime as dt
+from decimal import Decimal
+from uuid import uuid4
+
+from moneythread.transactions.models import TransactionView, TransferSide
+from moneythread.transactions.routes import transaction_row_json
+
+
+def test_when_a_row_has_another_side_then_it_says_which_row_and_which_account():
+    savings = TransferSide(id=uuid4(), account_id=uuid4(), account_name="SoFi Savings", account_mask="8238", date=dt.date(2026, 11, 6))
+    row = TransactionView(
+        id=uuid4(), account_id=uuid4(), account_name="Checking", account_mask="1111", bank_link_id=uuid4(),
+        institution_name="SoFi", bank_has_logo=False, bank_primary_color=None, date=dt.date(2026, 11, 5),
+        authorized_date=None, name="TO SAVINGS", merchant_name=None, amount=Decimal("-200.00"), iso_currency_code="USD",
+        category="TRANSFER_OUT", category_detailed="TRANSFER_OUT_SAVINGS", pending=False, logo_url=None,
+        payment_channel="other", balance_after=Decimal("10.00"), first_seen_at=None, counterpart=savings,
+    )
+
+    assert transaction_row_json(row)["counterpart"] == {
+        "id": str(savings.id),
+        "account": {"id": str(savings.account_id), "name": "SoFi Savings", "mask": "8238"},
+    }
+
+
+def test_when_a_row_was_stored_before_first_seen_was_kept_then_it_says_null_and_otherwise_the_moment():
+    seen = dt.datetime(2026, 12, 5, 14, 3, tzinfo=dt.UTC)
+    row = TransactionView(
+        id=uuid4(), account_id=uuid4(), account_name="Checking", account_mask="1111", bank_link_id=uuid4(),
+        institution_name="SoFi", bank_has_logo=False, bank_primary_color=None, date=dt.date(2026, 11, 5),
+        authorized_date=None, name="UBER", merchant_name="Uber", amount=Decimal("-26.94"), iso_currency_code="USD",
+        category=None, category_detailed=None, pending=False, logo_url=None, payment_channel="online",
+        balance_after=None, first_seen_at=None,
+    )
+
+    assert transaction_row_json(row)["first_seen_at"] is None
+    assert transaction_row_json(dataclasses.replace(row, first_seen_at=seen))["first_seen_at"] == "2026-12-05T14:03:00+00:00"

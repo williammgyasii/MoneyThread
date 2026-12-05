@@ -1,6 +1,6 @@
 from typing import Any
 
-from moneythread.adapters.http import HttpResponse
+from moneythread.platform.http import HttpResponse
 
 
 class FakeHttp:

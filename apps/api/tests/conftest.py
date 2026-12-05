@@ -5,17 +5,17 @@ import sys
 sys.dont_write_bytecode = True
 
 import os  # noqa: E402
-import uuid  # noqa: E402
 from pathlib import Path  # noqa: E402
+import uuid  # noqa: E402
 
-import httpx  # noqa: E402
-import pytest
 from alembic import command
 from alembic.config import Config
+import httpx  # noqa: E402
+import pytest
 from sqlalchemy import text
 
-from moneythread.adapters import users_store
-from moneythread.adapters.database import Database, engine_from_url
+from moneythread.platform import users_store
+from moneythread.platform.database import Database, engine_from_url
 
 NEON_API = "https://console.neon.tech/api/v2"
 API_ROOT = Path(__file__).resolve().parents[1]

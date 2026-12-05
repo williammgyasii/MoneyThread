@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 
-from moneythread.adapters.http import WorkersHttp
-from moneythread.adapters.plaid_client import PlaidClient
-from moneythread.adapters.token_cipher import TokenCipher
+from moneythread.banks.plaid_client import PlaidClient
+from moneythread.platform.http import WorkersHttp
+from moneythread.platform.token_cipher import TokenCipher
 
 http = WorkersHttp()
 

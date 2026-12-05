@@ -1,0 +1,65 @@
+from fastapi import APIRouter, Depends
+
+from moneythread.deps import get_current_user, get_database
+from moneythread.planning import liabilities, recurring
+from moneythread.planning.models import LiabilityView, Recurring, RecurringStreamView
+from moneythread.platform.database import Database
+from moneythread.platform.models import User
+from moneythread.platform.money_json import money, percent
+
+router = APIRouter(prefix="/api")
+
+
+@router.get("/liabilities")
+async def get_liabilities(user: User = Depends(get_current_user), database: Database = Depends(get_database)) -> dict:
+    """Credit card and loan bills, soonest due first."""
+    bills = await liabilities.load_liabilities(database, user)
+    return {"liabilities": [liability_json(bill) for bill in bills]}
+
+
+@router.get("/recurring")
+async def get_recurring(user: User = Depends(get_current_user), database: Database = Depends(get_database)) -> dict:
+    """Money that comes in and goes out on a schedule, with what it adds up to per month."""
+    return recurring_json(await recurring.load_recurring(database, user))
+
+
+def liability_json(liability: LiabilityView) -> dict:
+    return {
+        "account_id": str(liability.account_id),
+        "account_name": liability.account_name,
+        "mask": liability.mask,
+        "institution_name": liability.institution_name,
+        "kind": liability.kind,
+        "minimum_payment": money(liability.minimum_payment),
+        "next_payment_due_date": liability.next_payment_due_date.isoformat() if liability.next_payment_due_date else None,
+        "last_statement_balance": money(liability.last_statement_balance),
+        "interest_rate_percent": percent(liability.interest_rate_percent),
+        "is_overdue": liability.is_overdue,
+        "iso_currency_code": liability.iso_currency_code,
+    }
+
+
+def recurring_json(recurring: Recurring) -> dict:
+    return {
+        "streams": [_stream_json(stream) for stream in recurring.streams],
+        "monthly_in": money(recurring.monthly_in),
+        "monthly_out": money(recurring.monthly_out),
+    }
+
+
+def _stream_json(stream: RecurringStreamView) -> dict:
+    return {
+        "id": str(stream.id),
+        "account_name": stream.account_name,
+        "direction": stream.direction,
+        "description": stream.description,
+        "merchant_name": stream.merchant_name,
+        "frequency": stream.frequency,
+        "average_amount": money(stream.average_amount),
+        "monthly_amount": money(stream.monthly_amount),
+        "iso_currency_code": stream.iso_currency_code,
+        "last_date": stream.last_date.isoformat(),
+        "predicted_next_date": stream.predicted_next_date.isoformat() if stream.predicted_next_date else None,
+        "category": stream.category,
+        "is_transfer": stream.is_transfer,
+    }

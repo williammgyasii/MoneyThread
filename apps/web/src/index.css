@@ -1,17 +1,40 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+/* No dark theme yet: `dark:` styles in shadcn components apply only under a .dark class, never from the OS setting. */
+@custom-variant dark (&:is(.dark *));
+
+/* Quiet and light: a near-white page, white cards with hairline edges; colour is kept for the money.
+   One palette: shadcn components read these names, and our own names below point at the same values. */
+:root {
+  color-scheme: light;
+  --background: #fafafa;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --secondary: #f3f3f5;
+  --secondary-foreground: #18181b;
+  --muted: #f3f3f5;
+  --muted-foreground: #71717a;
+  --accent: #f3f3f5;
+  --accent-foreground: #18181b;
+  --destructive: #c8443a;
+  --border: #ebebee;
+  --input: #ebebee;
+  --brand: #3b6cf6;
+  --ring: var(--brand);
+  --radius: 0.5rem;
+}
 
 @theme {
   --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 
-  /* Quiet and light: a near-white page, white cards with hairline edges; colour is kept for the money. */
-  --color-canvas: #fafafa;
-  --color-surface: #ffffff;
-  --color-raised: #f3f3f5;
-  --color-line: #ebebee;
-  --color-ink: #18181b;
-  --color-ink-muted: #71717a;
-  --color-accent: #3b6cf6;
   --color-money-in: #1f8f63;
   --color-money-out: #18181b;
   --color-gain: #1f8f63;
@@ -30,12 +53,44 @@
   }
 }
 
-:root {
-  color-scheme: light;
+@theme inline {
+  --font-heading: var(--font-sans);
+
+  --color-canvas: var(--background);
+  --color-surface: var(--card);
+  --color-raised: var(--muted);
+  --color-line: var(--border);
+  --color-ink: var(--foreground);
+  --color-ink-muted: var(--muted-foreground);
+  --color-brand: var(--brand);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
 }
 
-body {
-  @apply min-h-dvh bg-canvas font-sans text-ink antialiased;
-  /* Inter's single-storey a reads calmer at small sizes. */
-  font-feature-settings: 'cv11' 1;
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply min-h-dvh bg-background font-sans text-foreground antialiased;
+    /* Inter's single-storey a reads calmer at small sizes. */
+    font-feature-settings: 'cv11' 1;
+  }
 }

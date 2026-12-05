@@ -1,0 +1,105 @@
+import { useMemo } from 'react'
+import { useShell } from '@/app/layout/useShell'
+import { Skeleton } from '@/components/ui/skeleton'
+import { muted, pageTitle, panel, quietButton } from '@/lib/ui'
+import { useGetTransactionsInfiniteQuery } from './api'
+import { FilterBar } from './FilterBar'
+import { hasFilters, NO_FILTERS } from './filters'
+import { LoadMore } from './LoadMore'
+import type { Transaction } from './schemas'
+import { TransactionSearch } from './TransactionSearch'
+import { TransactionSheet } from './TransactionSheet'
+import { TransactionsTable } from './TransactionsTable'
+import { useLastVisit } from './useLastVisit'
+import { useTransactionsView } from './useTransactionsView'
+
+const NO_ROWS: Transaction[] = []
+const LOADING_ROWS = 8
+
+function emptyMessage(q: string, filtered: boolean) {
+  if (q && filtered) return `No transactions match “${q}” with these filters.`
+  if (q) return `No transactions match “${q}”.`
+  if (filtered) return 'No transactions match these filters.'
+  return 'No transactions yet. Plaid can take a minute after linking; press Refresh.'
+}
+
+function countLabel(shown: number, total: number) {
+  const noun = total === 1 ? 'transaction' : 'transactions'
+  return shown < total ? `${shown.toLocaleString()} of ${total.toLocaleString()} ${noun}` : `${total.toLocaleString()} ${noun}`
+}
+
+export function TransactionsPage() {
+  const { ledger } = useShell()
+  const { view, changeView, openId, openTransaction, closeTransaction } = useTransactionsView()
+  const { data, currentData, isLoading, isError, isFetchNextPageError, hasNextPage, isFetchingNextPage, fetchNextPage } =
+    useGetTransactionsInfiniteQuery(view)
+  // After a new sort or search, `data` still holds the last view's rows; they stay, dimmed, until the new ones come.
+  const stale = data !== undefined && currentData === undefined
+  const transactions = useMemo(() => data?.pages.flatMap((page) => page.transactions) ?? NO_ROWS, [data])
+  const total = data?.pages.at(-1)?.total ?? 0
+  const filtered = hasFilters(view.filters)
+  const lastVisit = useLastVisit(data !== undefined)
+
+  return (
+    <>
+      <h1 className={pageTitle}>Transactions</h1>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <TransactionSearch q={view.q} onSearch={(q) => changeView({ q }, { replace: true })} />
+        {data && (
+          <p aria-live="polite" className={`${muted} ${stale ? 'opacity-50' : ''}`}>
+            {countLabel(transactions.length, total)}
+          </p>
+        )}
+      </div>
+      <FilterBar filters={view.filters} onChange={(filters) => changeView({ filters })} />
+      <section
+        aria-label="Transaction list"
+        aria-busy={stale}
+        className={`${panel} transition-opacity duration-200 ${stale ? 'opacity-50' : ''}`}
+      >
+        {isLoading && (
+          <div className="space-y-3 py-2" aria-label="Loading transactions">
+            {Array.from({ length: LOADING_ROWS }, (_, i) => (
+              <Skeleton key={i} className="h-6 w-full" />
+            ))}
+          </div>
+        )}
+        {isError && !data && <p className={muted}>Couldn't load your transactions. Press Refresh to try again.</p>}
+        {data && transactions.length === 0 && (
+          <div className="flex flex-wrap items-center gap-3">
+            <p className={muted}>{emptyMessage(view.q, filtered)}</p>
+            {filtered && (
+              <button type="button" className={quietButton} onClick={() => changeView({ filters: NO_FILTERS })}>
+                Clear filters
+              </button>
+            )}
+          </div>
+        )}
+        {transactions.length > 0 && (
+          <>
+            <TransactionsTable
+              transactions={transactions}
+              view={view}
+              onSort={(order) => changeView(order)}
+              onOpen={openTransaction}
+              lastVisit={lastVisit ?? null}
+            />
+            <LoadMore
+              hasMore={hasNextPage && !stale}
+              loading={isFetchingNextPage}
+              failed={isFetchNextPageError}
+              onMore={() => void fetchNextPage()}
+            />
+          </>
+        )}
+      </section>
+      <TransactionSheet
+        openId={openId}
+        row={transactions.find((t) => t.id === openId)}
+        onClose={closeTransaction}
+        onOpen={openTransaction}
+        bankLinks={ledger.bank_links}
+      />
+    </>
+  )
+}

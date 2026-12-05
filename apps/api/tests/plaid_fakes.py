@@ -1,6 +1,8 @@
+import datetime as dt
 from typing import Any
 
-from moneythread.adapters.plaid_client import ExchangedToken, Liabilities, RecurringStreams, SyncPage
+from moneythread.banks.models import InstitutionBranding
+from moneythread.banks.plaid_client import ExchangedToken, Liabilities, RecurringStreams, SyncPage
 
 NO_LIABILITIES = Liabilities(accounts=[], liabilities={"credit": None, "student": None, "mortgage": None})
 
@@ -90,8 +92,8 @@ def _answer(answer):
 class FakePlaid:
     """Plays back sync pages (or errors) in order and records what it was asked.
 
-    Liabilities, recurring streams and live balances answer the same each time; pass an
-    Exception to have that product refused.
+    Liabilities, recurring streams, live balances, the institution and when Plaid last reached the bank answer the
+    same each time; pass an Exception to have that product refused.
     """
 
     def __init__(
@@ -104,6 +106,8 @@ class FakePlaid:
         liabilities: Liabilities | dict[str, Any] | Exception | None = None,
         recurring: RecurringStreams | Exception | None = None,
         balances: list[dict[str, Any]] | Exception | None = None,
+        institution: InstitutionBranding | Exception | None = None,
+        checked_at: dt.datetime | Exception | None = None,
     ):
         self._sync_pages = list(sync_pages or [])
         self._item_id = item_id
@@ -115,6 +119,9 @@ class FakePlaid:
         self._liabilities = NO_LIABILITIES if liabilities is None else liabilities
         self._recurring = RecurringStreams(inflow=[], outflow=[]) if recurring is None else recurring
         self._balances = [] if balances is None else balances
+        self._institution = InstitutionBranding(logo=None, primary_color=None, url=None) if institution is None else institution
+        self._checked_at = checked_at
+        self.institution_calls: list[str] = []
         self.sync_cursors: list[str | None] = []
         self.removed_tokens: list[str] = []
         self.exchanged: list[str] = []
@@ -150,6 +157,13 @@ class FakePlaid:
     async def get_balances(self, access_token: str) -> list[dict[str, Any]]:
         self.balance_calls += 1
         return _answer(self._balances)
+
+    async def get_institution(self, institution_id: str) -> InstitutionBranding:
+        self.institution_calls.append(institution_id)
+        return _answer(self._institution)
+
+    async def get_transactions_checked_at(self, access_token: str) -> dt.datetime | None:
+        return _answer(self._checked_at)
 
     async def remove_item(self, access_token: str) -> None:
         if self._remove_error:

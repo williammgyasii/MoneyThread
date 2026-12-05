@@ -40,7 +40,7 @@ webhook syncs a bank. Each group is proven by its tests and, from group 3, the S
 
 - [x] 4.1 Terraform: Access application for `app.moneythread.org/api/plaid/webhook`, one `bypass` policy; plan shows
       2 to add, 0 to change, 0 to destroy (not applied: prod, at the release)
-- [ ] 4.2 Release check: a POST with no session reaches the Worker (401 from us, not Access's login page);
+- [x] 4.2 Release check (12-05: 401 from the Worker; /api/transactions → Access 302): a POST with no session reaches the Worker (401 from us, not Access's login page);
       `/api/transactions` with no session still gets Access
 - [x] 4.3 `wrangler.jsonc`: `PLAID_WEBHOOK_URL` = `https://app.moneythread.org/api/plaid/webhook` in the prod vars
 - [x] 4.4 prod-plan.md: Terraform, deploy, run the script for the 7 banks, watch for `WEBHOOK_UPDATE_ACKNOWLEDGED`

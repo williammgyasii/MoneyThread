@@ -2,13 +2,13 @@
 
 ## Migrations, in order
 
-- [ ] None. (Dev branch `dev` was at 0004; brought to 0007 on 12-05 for the Sandbox run.)
+- [x] None. (Dev branch `dev` was at 0004; brought to 0007 on 12-05 for the Sandbox run.)
 
 ## Config and infra
 
-- [ ] Terraform: the Access bypass application for `/api/plaid/webhook` (2 to add; no destroy, no replace).
-- [ ] `PLAID_WEBHOOK_URL` in the prod `vars` of `wrangler.jsonc` (not a secret; already in the change).
-- [ ] Plaid dashboard: nothing to set. Transactions webhooks are set per Item (Link token or `/item/webhook/update`).
+- [x] Terraform: the Access bypass application for `/api/plaid/webhook` (2 to add; no destroy, no replace). Applied 12-05.
+- [x] `PLAID_WEBHOOK_URL` in the prod `vars` of `wrangler.jsonc` (not a secret; already in the change).
+- [x] Plaid dashboard: nothing to set. Transactions webhooks are set per Item (Link token or `/item/webhook/update`).
       Deliveries show under Dashboard → Logs.
 
 ## Deploy order
@@ -19,13 +19,13 @@
    `DATABASE_URL=$(terraform -chdir=../../infra output -raw database_url) PLAID_CLIENT_ID=<from apps/api/.env>
    PLAID_SECRET=$PLAID_SECRET_PRODUCTION PLAID_ENV=production TOKEN_ENCRYPTION_KEY=$TOKEN_ENCRYPTION_KEY_PRODUCTION
    PLAID_WEBHOOK_URL=https://app.moneythread.org/api/plaid/webhook PYTHONPATH=src uv run python scripts/set_item_webhooks.py`
-   Expect "7 bank links", then "updated 7, failed 0".
+   Expect "7 bank links", then "updated 7, failed 0". Done 12-05: 7 and 7, Worker `2a78701b`.
 
 ## Checks after
 
-- [ ] `curl -X POST https://app.moneythread.org/api/plaid/webhook` → 401 from the Worker, not Access's login page.
-- [ ] `curl -I https://app.moneythread.org/api/transactions` → Access's redirect, as before.
-- [ ] Workers Logs: 7 `plaid_webhook_ignored` with `WEBHOOK_UPDATE_ACKNOWLEDGED`.
+- [x] `curl -X POST https://app.moneythread.org/api/plaid/webhook` → 401 from the Worker, not Access's login page.
+- [x] `curl -I https://app.moneythread.org/api/transactions` → Access's redirect, as before (302 to the Access login).
+- [x] Workers Logs: 7 posts from Plaid right after the script, each answered 200 (signature verified with the production key).
 - [ ] Within a day: a `plaid_webhook_synced`, and that bank's `last_synced_at` between cron runs.
 
 ## Rollback

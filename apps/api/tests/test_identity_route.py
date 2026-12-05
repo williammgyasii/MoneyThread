@@ -49,7 +49,7 @@ def test_when_access_vouches_for_the_request_then_it_is_that_person():
     )
 
     assert response.status_code == 200
-    assert response.json() == {"email": "williammgyasii@gmail.com"}
+    assert response.json() == {"email": "williammgyasii@gmail.com", "bank_links_locked": False}
 
 
 def test_when_there_is_no_access_token_then_the_request_is_refused():
@@ -69,7 +69,7 @@ def test_when_the_access_token_is_forged_then_the_request_is_refused():
 def test_when_running_on_localhost_with_a_dev_email_then_it_is_that_person():
     response = client(base_url="http://localhost:8787", dev_user_email="dev@example.com").get("/api/me")
 
-    assert response.json() == {"email": "dev@example.com"}
+    assert response.json() == {"email": "dev@example.com", "bank_links_locked": False}
 
 
 @pytest.mark.anyio

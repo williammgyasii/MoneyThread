@@ -3,6 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "uv run pywrangler dev --env dev --test-scheduled",
+    "dev:prod-copy": "bash scripts/dev_prod_copy.sh",
+    "copy:prod": "uv run python scripts/neon_branch.py copy && DATABASE_URL=\"$(uv run python scripts/neon_branch.py uri)\" uv run alembic upgrade head",
     "deploy": "npm --prefix ../web run build && uv run pywrangler deploy"
   },
   "devDependencies": {

@@ -1,6 +1,19 @@
+import datetime as dt
 from decimal import Decimal
 
-from moneythread.domain import AccountView, BankLink, LiabilityView, Recurring, RecurringStreamView, TransactionView
+from moneythread.domain import (
+    AccountView,
+    BankLink,
+    CalendarDay,
+    LiabilityView,
+    MonthFlow,
+    NetWorth,
+    NetWorthHistory,
+    Recurring,
+    RecurringStreamView,
+    Spending,
+    TransactionView,
+)
 
 
 def money(value: Decimal | None) -> str | None:
@@ -59,6 +72,65 @@ def recurring_json(recurring: Recurring) -> dict:
         "monthly_in": money(recurring.monthly_in),
         "monthly_out": money(recurring.monthly_out),
     }
+
+
+def dashboard_json(worth: NetWorth) -> dict:
+    return {
+        "net_worth": money(worth.net_worth),
+        "cash": money(worth.cash),
+        "investments": money(worth.investments),
+        "credit_owed": money(worth.credit_owed),
+        "loans_owed": money(worth.loans_owed),
+        "as_of": worth.as_of.isoformat() if worth.as_of else None,
+    }
+
+
+def cash_flow_json(months: list[MonthFlow]) -> dict:
+    return {
+        "months": [
+            {"month": _month(m.month), "money_in": money(m.money_in), "money_out": money(m.money_out)} for m in months
+        ]
+    }
+
+
+def spending_json(spending: Spending) -> dict:
+    return {
+        "month": _month(spending.month),
+        "total": money(spending.total),
+        "categories": [{"category": c.category, "amount": money(c.amount)} for c in spending.categories],
+    }
+
+
+def calendar_json(month: dt.date, days: list[CalendarDay]) -> dict:
+    return {
+        "month": _month(month),
+        "days": [
+            {
+                "date": day.date.isoformat(),
+                "spent": money(day.spent),
+                "items": [
+                    {"kind": i.kind, "name": i.name, "amount": money(i.amount), "is_transfer": i.is_transfer}
+                    for i in day.items
+                ],
+            }
+            for day in days
+        ],
+    }
+
+
+def net_worth_history_json(range_name: str, history: NetWorthHistory) -> dict:
+    return {
+        "range": range_name,
+        "points": [
+            {"date": p.date.isoformat(), "net_worth": money(p.net_worth), "estimated": p.estimated} for p in history.points
+        ],
+        "change": money(history.change),
+        "change_percent": None if history.change_percent is None else str(history.change_percent),
+    }
+
+
+def _month(first_day: dt.date) -> str:
+    return first_day.strftime("%Y-%m")
 
 
 def _stream_json(stream: RecurringStreamView) -> dict:

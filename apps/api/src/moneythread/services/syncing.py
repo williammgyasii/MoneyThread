@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from moneythread.adapters import ledger_store, liabilities_store, recurring_store
+from moneythread.adapters import ledger_store, liabilities_store, recurring_store, snapshots_store
 from moneythread.adapters.database import Database
 from moneythread.adapters.plaid_client import PlaidError
 from moneythread.domain import (
@@ -114,6 +114,7 @@ async def sync_bank_link(
         # Last, so the live balances win over the cached ones just written.
         if details.live_balances is not None:
             ledger_store.save_accounts(connection, link.id, details.live_balances, live=True)
+        snapshots_store.keep_todays_balances(connection, link.id)
         if details.liabilities is not None:
             liabilities_store.replace_for_bank(connection, link.id, details.liabilities)
         if details.recurring is not None:

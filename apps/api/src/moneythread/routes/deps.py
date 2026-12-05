@@ -68,3 +68,9 @@ async def get_current_user(email: str = Depends(get_email), database: Database =
     if normalized not in _users:
         _users[normalized] = await database.run(lambda connection: users_store.get_or_create(connection, normalized))
     return _users[normalized]
+
+
+def refuse_when_bank_links_locked(settings: Settings = Depends(get_settings)) -> None:
+    """Runs before Plaid or the database is reached, so a copy of prod can never remove or add a real bank."""
+    if settings.bank_links_locked:
+        raise HTTPException(409, "Banks are linked and unlinked on app.moneythread.org; this is a copy of its data.")

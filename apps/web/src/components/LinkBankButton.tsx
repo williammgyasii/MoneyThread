@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { usePlaidLink } from 'react-plaid-link'
 import { useCreateLinkTokenMutation, useLinkBankMutation } from '../api/ledgerApi'
 
@@ -9,6 +9,9 @@ const LINK_TOKEN_KEY = 'moneythread.linkToken'
 
 type Props = {
   onError: (message: string) => void
+  className: string
+  icon: ReactNode
+  labelClassName: string
 }
 
 function oauthReturn(): { token: string; receivedRedirectUri: string } | null {
@@ -22,7 +25,7 @@ function leaveOauthReturn() {
   if (window.location.pathname === OAUTH_RETURN_PATH) window.history.replaceState(null, '', '/')
 }
 
-export function LinkBankButton({ onError }: Props) {
+export function LinkBankButton({ onError, className, icon, labelClassName }: Props) {
   const [createLinkToken] = useCreateLinkTokenMutation()
   const [linkBank] = useLinkBankMutation()
   const [returning] = useState(oauthReturn)
@@ -74,9 +77,11 @@ export function LinkBankButton({ onError }: Props) {
       })
   }
 
+  const label = busy ? 'Linking…' : 'Link a bank'
   return (
-    <button type="button" className="button primary" onClick={start} disabled={busy}>
-      {busy ? 'Linking…' : 'Link a bank'}
+    <button type="button" aria-label={label} title={label} className={className} onClick={start} disabled={busy}>
+      {icon}
+      <span className={labelClassName}>{label}</span>
     </button>
   )
 }

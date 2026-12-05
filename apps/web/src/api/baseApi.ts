@@ -4,6 +4,6 @@ import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
 export const baseApi = createApi({
   reducerPath: 'api',
   baseQuery: fetchBaseQuery({ baseUrl: new URL('/api', window.location.origin).href }),
-  tagTypes: ['Ledger', 'Liabilities', 'Recurring'],
+  tagTypes: ['Ledger', 'Liabilities', 'Recurring', 'Dashboard', 'Insights'],
   endpoints: () => ({}),
 })

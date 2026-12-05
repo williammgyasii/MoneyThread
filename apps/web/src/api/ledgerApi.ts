@@ -3,18 +3,24 @@ import {
   ledgerSchema,
   linkedBankSchema,
   linkTokenSchema,
+  meSchema,
   syncSummarySchema,
   type Ledger,
   type LinkBankRequest,
+  type Me,
   type SyncSummary,
 } from './schemas'
 import type { z } from 'zod'
 
 // Linking, refreshing and unlinking change everything a bank feeds: its ledger, bills and recurring money.
-const BANK_DATA = ['Ledger', 'Liabilities', 'Recurring'] as const
+const BANK_DATA = ['Ledger', 'Liabilities', 'Recurring', 'Dashboard', 'Insights'] as const
 
 export const ledgerApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
+    getMe: build.query<Me, void>({
+      query: () => '/me',
+      responseSchema: meSchema,
+    }),
     getLedger: build.query<Ledger, void>({
       query: () => ({ url: '/ledger', params: { limit: 200 } }),
       responseSchema: ledgerSchema,
@@ -44,6 +50,7 @@ export const ledgerApi = baseApi.injectEndpoints({
 export const {
   useGetLedgerQuery,
   useCreateLinkTokenMutation,
+  useGetMeQuery,
   useLinkBankMutation,
   useSyncBanksMutation,
   useUnlinkBankMutation,

@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { defineConfig } from 'vitest/config'
@@ -5,6 +6,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   plugins: [
     react(),
+    tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
       // Cloudflare Access only lets the manifest through when the browser sends its cookie.
@@ -14,8 +16,8 @@ export default defineConfig({
         name: 'MoneyThread',
         short_name: 'MoneyThread',
         description: 'Ask questions about your money and see the numbers behind every answer.',
-        theme_color: '#0f172a',
-        background_color: '#0f172a',
+        theme_color: '#fafafa',
+        background_color: '#fafafa',
         display: 'standalone',
         start_url: '/',
         icons: [

@@ -26,3 +26,17 @@ export function formatCategory(category: string | null): string | null {
   const words = category.toLowerCase().replaceAll('_', ' ')
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
+
+/** A day's spending in a calendar cell: $80, $1.2k, $13k; the sign is dropped, the cell is all money out. */
+export function formatCompact(amount: string): string {
+  const size = Math.abs(Number(amount))
+  if (size < 999.5) return `$${Math.round(size)}`
+  const thousands = size / 1000
+  return thousands < 9.95 ? `$${Number(thousands.toFixed(1))}k` : `$${Math.round(thousands)}k`
+}
+
+/** How much net worth moved over a range, and by what percent of where it started: +$160.65 (2.3%). */
+export function formatChange(change: string, percent: string | null): string {
+  const amount = formatAmount(change, 'USD')
+  return percent === null ? amount : `${amount} (${percent}%)`
+}

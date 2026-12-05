@@ -1,8 +1,12 @@
+import datetime as dt
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 
 from moneythread.adapters.plaid_client import Liabilities, PlaidError, RecurringStreams
+from moneythread.adapters.tables import balance_snapshots
+from moneythread.services.linking import unlink_bank
 from moneythread.services.liabilities import load_liabilities
 from moneythread.services.recurring import load_recurring
 from moneythread.services.syncing import sync_bank_links
@@ -203,3 +207,57 @@ async def test_when_someone_else_asks_then_they_see_none_of_my_bills_or_streams(
 
     assert await load_liabilities(database, stranger) == []
     assert (await load_recurring(database, stranger)).streams == []
+
+
+def utc_today() -> dt.date:
+    """Snapshots are kept by the database's day, which is UTC."""
+    return dt.datetime.now(dt.UTC).date()
+
+
+def snapshots_of(database, account_ids):
+    def read(connection):
+        statement = (
+            select(balance_snapshots.c.account_id, balance_snapshots.c.day, balance_snapshots.c.current_balance)
+            .where(balance_snapshots.c.account_id.in_(account_ids))
+            .order_by(balance_snapshots.c.current_balance)
+        )
+        return [tuple(row) for row in connection.execute(statement)]
+
+    return database.run(read)
+
+
+async def test_when_a_bank_is_synced_then_each_accounts_balance_is_kept_for_the_day(database, new_user):
+    user = await new_user()
+    bank, token_cipher, account_id, card_id = await a_bank_with_a_card(database, user)
+    balances = [plaid_account(account_id, current=250), plaid_account(card_id, type="credit", subtype="credit card", current=90, available=None)]
+
+    await sync_bank_links(resync(balances=balances), token_cipher, database, [bank])
+
+    accounts = {a.type: a.id for a in (await ledger_of(database, user)).accounts}
+    today = utc_today()
+    assert await snapshots_of(database, list(accounts.values())) == [
+        (accounts["credit"], today, Decimal("-90.00")),
+        (accounts["depository"], today, Decimal("250.00")),
+    ]
+
+
+async def test_when_a_bank_is_synced_twice_in_a_day_then_the_day_keeps_the_latest_balance(database, new_user):
+    user = await new_user()
+    bank, token_cipher, account_id, _ = await a_bank_with_a_card(database, user)
+
+    await sync_bank_links(resync(balances=[plaid_account(account_id, current=250)]), token_cipher, database, [bank])
+    await sync_bank_links(resync(balances=[plaid_account(account_id, current=300)]), token_cipher, database, [bank])
+
+    checking = next(a.id for a in (await ledger_of(database, user)).accounts if a.type == "depository")
+    assert [(day, balance) for _, day, balance in await snapshots_of(database, [checking])] == [(utc_today(), Decimal("300.00"))]
+
+
+async def test_when_a_bank_is_unlinked_then_its_balance_history_goes_with_it(database, new_user):
+    user = await new_user()
+    bank, token_cipher, _, _ = await a_bank_with_a_card(database, user)
+    account_ids = [a.id for a in (await ledger_of(database, user)).accounts]
+    assert len(await snapshots_of(database, account_ids)) == 2
+
+    await unlink_bank(FakePlaid(), token_cipher, database, user, bank.id)
+
+    assert await snapshots_of(database, account_ids) == []

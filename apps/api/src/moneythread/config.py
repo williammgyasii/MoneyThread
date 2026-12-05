@@ -17,6 +17,8 @@ class Settings:
     access_team_domain: str | None
     access_audience: str | None
     dev_user_email: str | None
+    # On for a laptop running against a copy of prod: its tokens are real, so linking and unlinking stay on the live site.
+    bank_links_locked: bool = False
 
 
 def _read(env, name: str) -> str | None:
@@ -35,6 +37,7 @@ def settings_from_env(env) -> Settings:
         access_team_domain=_read(env, "ACCESS_TEAM_DOMAIN"),
         access_audience=_read(env, "ACCESS_AUD"),
         dev_user_email=_read(env, "DEV_USER_EMAIL"),
+        bank_links_locked=_read(env, "LOCK_BANK_LINKS") == "1",
     )
 
 

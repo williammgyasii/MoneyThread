@@ -6,7 +6,15 @@ from pydantic import BaseModel, Field
 
 from moneythread.adapters.database import Database
 from moneythread.domain import User
-from moneythread.routes.deps import get_cipher, get_current_user, get_database, get_plaid
+from moneythread.config import Settings
+from moneythread.routes.deps import (
+    get_cipher,
+    get_current_user,
+    get_database,
+    get_plaid,
+    get_settings,
+    refuse_when_bank_links_locked,
+)
 from moneythread.routes.serialize import bank_link_json
 from moneythread.services import linking
 from moneythread.services.ports import Cipher, Plaid
@@ -20,19 +28,17 @@ class LinkBankRequest(BaseModel):
     institution_name: str = Field(min_length=1, max_length=200)
 
 
-
-
 @router.get("/me")
-async def me(user: User = Depends(get_current_user)) -> dict:
-    return {"email": user.email}
+async def me(user: User = Depends(get_current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return {"email": user.email, "bank_links_locked": settings.bank_links_locked}
 
 
-@router.post("/link-token")
+@router.post("/link-token", dependencies=[Depends(refuse_when_bank_links_locked)])
 async def link_token(user: User = Depends(get_current_user), plaid: Plaid = Depends(get_plaid)) -> dict:
     return {"link_token": await linking.create_link_token(plaid, user)}
 
 
-@router.post("/bank-links", status_code=201)
+@router.post("/bank-links", status_code=201, dependencies=[Depends(refuse_when_bank_links_locked)])
 async def link_bank(
     body: LinkBankRequest,
     user: User = Depends(get_current_user),
@@ -62,7 +68,7 @@ async def sync_bank_links(
     return asdict(await linking.sync_all(plaid, cipher, database, user))
 
 
-@router.delete("/bank-links/{bank_link_id}", status_code=204)
+@router.delete("/bank-links/{bank_link_id}", status_code=204, dependencies=[Depends(refuse_when_bank_links_locked)])
 async def unlink_bank(
     bank_link_id: UUID,
     user: User = Depends(get_current_user),

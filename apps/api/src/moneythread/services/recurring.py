@@ -6,24 +6,12 @@ from typing import Any
 from moneythread.adapters import recurring_store
 from moneythread.adapters.database import Database
 from moneythread.adapters.plaid_client import RecurringStreams
-from moneythread.domain import Recurring, RecurringStreamRecord, StreamDirection, User
+from moneythread.domain import Recurring, RecurringStreamRecord, RecurringStreamView, StreamDirection, User
+from moneythread.services.transfers import is_own_transfer
 
 CENTS = Decimal("0.01")
 ZERO = Decimal("0.00")
 TIMES_A_YEAR = {"WEEKLY": 52, "BIWEEKLY": 26, "SEMI_MONTHLY": 24, "MONTHLY": 12, "ANNUALLY": 1}
-
-# Plaid categories for money that stays yours, only moved: counting it would count it twice
-# (the card's spending, then paying the card). Payment apps, wires and withdrawals leave you.
-OWN_TRANSFERS = {
-    "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT",
-    "TRANSFER_IN_ACCOUNT_TRANSFER",
-    "TRANSFER_OUT_ACCOUNT_TRANSFER",
-    "TRANSFER_IN_SAVINGS",
-    "TRANSFER_OUT_SAVINGS",
-    "TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS",
-    "TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS",
-}
-
 
 def to_recurring_stream_records(streams: RecurringStreams) -> list[RecurringStreamRecord]:
     return [_to_record("inflow", stream) for stream in streams.inflow] + [
@@ -37,19 +25,15 @@ def monthly_amount(frequency: str, amount: Decimal) -> Decimal | None:
     return None if times is None else (amount * times / 12).quantize(CENTS)
 
 
-def is_own_transfer(category_detailed: str | None) -> bool:
-    return category_detailed in OWN_TRANSFERS
-
-
 def monthly_totals(amounts: list[Decimal | None]) -> tuple[Decimal, Decimal]:
     """Money in and money out per month, added up apart so a payslip can't hide the subscriptions."""
     known = [amount for amount in amounts if amount is not None]
     return sum((a for a in known if a > 0), ZERO), sum((a for a in known if a < 0), ZERO)
 
 
-async def load_recurring(database: Database, user: User) -> Recurring:
-    rows = await database.run(lambda connection: recurring_store.list_active_for_user(connection, user.id))
-    streams = [
+def with_policy(rows: list[RecurringStreamView]) -> list[RecurringStreamView]:
+    """Streams as stored, with what each comes to per month and whether it is a transfer worked out."""
+    return [
         replace(
             row,
             monthly_amount=monthly_amount(row.frequency, row.average_amount),
@@ -57,6 +41,11 @@ async def load_recurring(database: Database, user: User) -> Recurring:
         )
         for row in rows
     ]
+
+
+async def load_recurring(database: Database, user: User) -> Recurring:
+    rows = await database.run(lambda connection: recurring_store.list_active_for_user(connection, user.id))
+    streams = with_policy(rows)
     monthly_in, monthly_out = monthly_totals([stream.monthly_amount for stream in streams if not stream.is_transfer])
     return Recurring(streams=streams, monthly_in=monthly_in, monthly_out=monthly_out)
 

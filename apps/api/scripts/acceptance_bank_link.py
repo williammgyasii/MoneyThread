@@ -121,6 +121,72 @@ def main() -> None:
             f"{len(streams)} streams, in {body_recurring['monthly_in']}, out {body_recurring['monthly_out']}",
         )
 
+        dashboard = api.get("/api/dashboard").json()
+        everyone = [Decimal(a["current_balance"]) for a in ledger["accounts"] if a["current_balance"] is not None]
+
+        def bucket(account_type: str) -> Decimal:
+            return sum(
+                (Decimal(a["current_balance"]) for a in ledger["accounts"] if a["type"] == account_type and a["current_balance"]),
+                Decimal("0"),
+            )
+
+        check(
+            "WHEN the dashboard is loaded THEN net worth is every balance added up, to the cent",
+            Decimal(dashboard["net_worth"]) == sum(everyone, Decimal("0")),
+            f"net worth {dashboard['net_worth']} from {len(everyone)} balances",
+        )
+        check(
+            "  AND cash, investments, credit and loans are each their accounts added up",
+            (Decimal(dashboard["cash"]), Decimal(dashboard["investments"]), Decimal(dashboard["credit_owed"]), Decimal(dashboard["loans_owed"]))
+            == (bucket("depository"), bucket("investment"), bucket("credit"), bucket("loan")),
+            f"cash {dashboard['cash']}, investments {dashboard['investments']}, "
+            f"credit {dashboard['credit_owed']}, loans {dashboard['loans_owed']}",
+        )
+
+        history = api.get("/api/net-worth/history", params={"range": "1M"}).json()
+        points = history["points"]
+        check(
+            "WHEN net worth history is loaded THEN today's point is the dashboard's net worth, and kept as real",
+            bool(points) and points[-1]["net_worth"] == dashboard["net_worth"] and points[-1]["estimated"] is False,
+            f"{len(points)} points, last {points[-1] if points else None}",
+        )
+        check(
+            "  AND the change is the last point less the first",
+            Decimal(history["change"]) == Decimal(points[-1]["net_worth"]) - Decimal(points[0]["net_worth"]),
+            f"change {history['change']} ({history['change_percent']}%), "
+            f"{sum(p['estimated'] for p in points)} of {len(points)} days estimated",
+        )
+
+        months = api.get("/api/cash-flow").json()["months"]
+        check(
+            "WHEN cash flow is loaded THEN it has six months in order, money in never below zero and out never above",
+            len(months) == 6
+            and [m["month"] for m in months] == sorted(m["month"] for m in months)
+            and all(Decimal(m["money_in"]) >= 0 >= Decimal(m["money_out"]) for m in months),
+            ", ".join(f"{m['month']} in {m['money_in']} out {m['money_out']}" for m in months[-3:]),
+        )
+
+        spending = api.get("/api/spending").json()
+        parts = [Decimal(c["amount"]) for c in spending["categories"]]
+        check(
+            "WHEN spending is loaded THEN its categories add up to its total, at most five and Other",
+            sum(parts, Decimal("0")) == Decimal(spending["total"]) and len(parts) <= 6 and all(p < 0 for p in parts),
+            f"{spending['month']} total {spending['total']} over {len(parts)} categories",
+        )
+
+        due_months = {b["next_payment_due_date"][:7] for b in bills if b["next_payment_due_date"]}
+        bill_names = {b["account_name"] for b in bills if b["next_payment_due_date"]}
+        on_calendar = set()
+        for month in due_months:
+            for day in api.get("/api/calendar", params={"month": month}).json()["days"]:
+                on_calendar |= {i["name"] for i in day["items"] if i["kind"] == "bill"}
+        check(
+            "WHEN the calendar is loaded for each bill's month THEN every bill with a due date is on it",
+            bill_names <= on_calendar,
+            f"{len(bill_names)} bills over {sorted(due_months)}",
+        )
+        check("  AND a month that is not a month answers 422", api.get("/api/calendar", params={"month": "2026-13"}).status_code == 422)
+
         refreshed = api.post("/api/bank-links/sync")
         check("WHEN the bank is refreshed THEN the API answers 200", refreshed.status_code == 200, str(refreshed.json()))
         again = api.get("/api/ledger", params={"limit": 500}).json()["transactions"]

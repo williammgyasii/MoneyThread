@@ -1,4 +1,6 @@
 import base64
+import datetime as dt
+from decimal import Decimal
 import os
 import uuid
 
@@ -8,10 +10,18 @@ from fastapi.testclient import TestClient
 from moneythread.adapters.plaid_client import PlaidError, RecurringStreams, SyncPage
 from moneythread.adapters.token_cipher import TokenCipher
 from moneythread.app import create_app
-from moneythread.routes.deps import get_cipher, get_current_user, get_database, get_plaid
+from moneythread.routes.deps import get_cipher, get_current_user, get_database, get_plaid, get_settings
+from tests.test_bank_links_locked import settings as settings_with_lock
 from tests.plaid_fakes import FakePlaid, plaid_account, plaid_credit_card, plaid_stream, plaid_transaction
 
 pytestmark = [pytest.mark.neon, pytest.mark.anyio]
+
+unlocked_settings = settings_with_lock(bank_links_locked=False)
+locked_settings = settings_with_lock(bank_links_locked=True)
+
+
+def in_days(days: int) -> str:
+    return (dt.date.today() + dt.timedelta(days=days)).isoformat()
 
 
 @pytest.fixture
@@ -45,8 +55,13 @@ async def api(database, new_user, exchange_error):
         balances=accounts,
         liabilities={"credit": [plaid_credit_card(f"{account_id}-cc")]},
         recurring=RecurringStreams(
-            inflow=[plaid_stream(f"pay-{suffix}", account_id=account_id, amount=-2500, frequency="BIWEEKLY", description="PAYROLL", merchant_name=None)],
-            outflow=[plaid_stream(f"netflix-{suffix}", account_id=account_id, amount=15.49)],
+            inflow=[
+                plaid_stream(
+                    f"pay-{suffix}", account_id=account_id, amount=-2500, frequency="BIWEEKLY", description="PAYROLL",
+                    merchant_name=None, predicted_next_date=in_days(30),
+                )
+            ],
+            outflow=[plaid_stream(f"netflix-{suffix}", account_id=account_id, amount=15.49, predicted_next_date=in_days(3))],
         ),
     )
     cipher = TokenCipher.from_base64(base64.b64encode(os.urandom(32)).decode())
@@ -55,6 +70,7 @@ async def api(database, new_user, exchange_error):
     app.dependency_overrides[get_current_user] = lambda: user
     app.dependency_overrides[get_plaid] = lambda: plaid
     app.dependency_overrides[get_cipher] = lambda: cipher
+    app.dependency_overrides[get_settings] = lambda: unlocked_settings
     return TestClient(app), plaid
 
 
@@ -63,6 +79,26 @@ def link_first_platypus(client: TestClient):
         "/api/bank-links",
         json={"public_token": "public-sandbox-1", "institution_id": "ins_109508", "institution_name": "First Platypus Bank"},
     )
+
+
+async def test_when_bank_links_are_locked_then_refresh_still_syncs_the_banks_already_linked(api):
+    client, plaid = api
+    link_first_platypus(client)
+    account_id = (await plaid.get_balances("access-for-public-sandbox-1"))[0]["account_id"]
+    plaid.queue_sync_page(
+        SyncPage(
+            added=[plaid_transaction("t-after-copy", account_id=account_id, amount=4.2, date="2026-12-01")],
+            modified=[], removed_ids=[], accounts=[], next_cursor="c2", has_more=False,
+            update_status="HISTORICAL_UPDATE_COMPLETE",
+        )
+    )
+    client.app.dependency_overrides[get_settings] = lambda: locked_settings
+
+    response = client.post("/api/bank-links/sync")
+
+    assert response.status_code == 200
+    assert response.json()["upserted"] == 1
+    assert plaid.sync_cursors[-1] == "c1"
 
 
 async def test_when_a_link_token_is_asked_for_then_one_comes_back(api):
@@ -154,11 +190,106 @@ async def test_when_recurring_money_is_listed_then_it_has_each_stream_and_the_mo
     assert (recurring["monthly_in"], recurring["monthly_out"]) == ("5416.67", "-15.49")
 
 
+async def test_when_the_dashboard_is_loaded_then_it_has_net_worth_and_its_buckets(api):
+    client, _ = api
+    link_first_platypus(client)
+
+    dashboard = client.get("/api/dashboard").json()
+
+    assert {key: dashboard[key] for key in ("net_worth", "cash", "investments", "credit_owed", "loans_owed")} == {
+        "net_worth": "-300.00",
+        "cash": "110.00",
+        "investments": "0.00",
+        "credit_owed": "-410.00",
+        "loans_owed": "0.00",
+    }
+    assert dashboard["as_of"] is not None
+
+
+async def test_when_cash_flow_is_loaded_then_it_has_six_months_of_money_in_and_out(api):
+    client, _ = api
+    link_first_platypus(client)
+
+    months = client.get("/api/cash-flow", params={"today": "2026-12-03"}).json()["months"]
+
+    assert [m["month"] for m in months] == ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]
+    assert months[4] == {"month": "2026-11", "money_in": "2500.00", "money_out": "-12.50"}
+
+
+async def test_when_spending_is_loaded_then_it_has_the_months_total_and_categories(api):
+    client, _ = api
+    link_first_platypus(client)
+
+    spending = client.get("/api/spending", params={"today": "2026-11-30"}).json()
+
+    assert spending == {
+        "month": "2026-11",
+        "total": "-12.50",
+        "categories": [{"category": "TRANSPORTATION", "amount": "-12.50"}],
+    }
+
+
+async def test_when_the_calendar_is_loaded_then_each_day_has_what_is_due(api):
+    client, _ = api
+    link_first_platypus(client)
+
+    days = client.get("/api/calendar", params={"month": "2026-11", "today": "2026-12-04"}).json()["days"]
+
+    assert {"date": "2026-11-30", "spent": "-12.50", "items": []} in days
+
+
+async def test_when_net_worth_history_is_loaded_then_it_has_a_point_a_day_and_the_change(api):
+    client, _ = api
+    link_first_platypus(client)
+
+    history = client.get("/api/net-worth/history", params={"range": "1W", "today": "2026-12-04"}).json()
+
+    assert history["range"] == "1W"
+    assert [p["date"] for p in history["points"]][::7] == ["2026-11-27", "2026-12-04"]
+    assert history["points"][-1] == {"date": "2026-12-04", "net_worth": "-300.00", "estimated": False}
+    assert history["points"][0]["estimated"] is True
+    first = history["points"][0]["net_worth"]
+    assert history["change"] == f"{Decimal('-300.00') - Decimal(first):.2f}"
+
+
+@pytest.mark.parametrize("range_name", ["2W", "all", ""])
+async def test_when_the_history_range_is_not_one_of_the_buttons_then_it_answers_422(api, range_name):
+    client, _ = api
+
+    assert client.get("/api/net-worth/history", params={"range": range_name}).status_code == 422
+
+
+@pytest.mark.parametrize("month", ["december", "2026-13", "2026-1"])
+async def test_when_the_calendar_month_is_not_a_month_then_it_answers_422(api, month):
+    client, _ = api
+
+    assert client.get("/api/calendar", params={"month": month}).status_code == 422
+
+
+async def test_when_the_app_sends_a_date_that_is_not_a_date_then_cash_flow_answers_422(api):
+    client, _ = api
+
+    assert client.get("/api/cash-flow", params={"today": "tomorrow"}).status_code == 422
+
+
 async def test_when_nothing_is_linked_then_there_are_no_bills_or_streams(api):
     client, _ = api
 
     assert client.get("/api/liabilities").json() == {"liabilities": []}
     assert client.get("/api/recurring").json() == {"streams": [], "monthly_in": "0.00", "monthly_out": "0.00"}
+    assert client.get("/api/dashboard").json() == {
+        "net_worth": "0.00",
+        "cash": "0.00",
+        "investments": "0.00",
+        "credit_owed": "0.00",
+        "loans_owed": "0.00",
+        "as_of": None,
+    }
+    assert client.get("/api/spending").json()["categories"] == []
+    assert client.get("/api/calendar", params={"month": "2026-12"}).json() == {"month": "2026-12", "days": []}
+    history = client.get("/api/net-worth/history", params={"range": "1W", "today": "2026-12-04"}).json()
+    assert {p["net_worth"] for p in history["points"]} == {"0.00"}
+    assert (history["change"], history["change_percent"]) == ("0.00", None)
 
 
 async def test_when_the_ledger_limit_is_out_of_range_then_it_answers_422(api):

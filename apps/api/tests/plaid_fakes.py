@@ -120,6 +120,9 @@ class FakePlaid:
         self.exchanged: list[str] = []
         self.balance_calls = 0
 
+    def queue_sync_page(self, page: SyncPage | Exception) -> None:
+        self._sync_pages.append(page)
+
     async def create_link_token(self, *, user_id: str) -> str:
         return f"link-sandbox-for-{user_id}"
 

@@ -46,13 +46,14 @@ test.afterAll(async () => {
 })
 
 test('WHEN a bank is linked THEN its accounts and transactions show, money out negative', async ({ page }, info) => {
-  await page.goto('/')
+  await page.goto('/accounts')
 
   const accounts = page.getByRole('region', { name: 'Accounts' })
   await expect(accounts.getByRole('heading', { name: 'First Platypus Bank' }).first()).toBeVisible()
   await expect(accounts.getByText('Plaid Checking ••0000').first()).toBeVisible()
   await expect(accounts.getByText(/^-\$[\d,]+\.\d\d$/).first()).toBeVisible()
 
+  await page.goto('/transactions')
   const transactions = page.getByRole('region', { name: 'Transactions' }).getByRole('listitem')
   await expect(transactions.first()).toBeVisible()
   expect(await transactions.count()).toBeGreaterThan(10)
@@ -63,14 +64,14 @@ test('WHEN a bank is linked THEN its accounts and transactions show, money out n
 })
 
 test('WHEN balances were asked of the bank live THEN each account says as of when', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/accounts')
 
   const accounts = page.getByRole('region', { name: 'Accounts' })
   await expect(accounts.getByText(/as of [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M/).first()).toBeVisible()
 })
 
 test('WHEN the bank has cards and loans THEN Bills shows each with when it is due, the minimum and the rate', async ({ page }, info) => {
-  await page.goto('/')
+  await page.goto('/bills')
 
   const bills = page.getByRole('region', { name: 'Bills' }).getByRole('listitem')
   await expect(bills.first()).toBeVisible()
@@ -82,7 +83,7 @@ test('WHEN the bank has cards and loans THEN Bills shows each with when it is du
 })
 
 test('WHEN money comes and goes on a schedule THEN Recurring shows it with the monthly totals', async ({ page }, info) => {
-  await page.goto('/')
+  await page.goto('/recurring')
 
   const recurring = page.getByRole('region', { name: 'Recurring' })
   await expect(recurring.getByText(/^In \+?\$[\d,]+\.\d\d a month$/)).toBeVisible()
@@ -92,6 +93,25 @@ test('WHEN money comes and goes on a schedule THEN Recurring shows it with the m
   await expect(streams.filter({ hasText: /Weekly|Every 2 weeks|Twice a month|Monthly|Yearly|Irregular/ }).first()).toBeVisible()
 
   await recurring.screenshot({ path: info.outputPath('recurring.png') })
+})
+
+test('WHEN the Dashboard opens THEN net worth, cash flow, spending, the calendar and the newest transactions show', async ({ page }, info) => {
+  await page.goto('/')
+
+  const netWorth = page.getByRole('region', { name: 'Net worth' })
+  await expect(netWorth.getByText(/^-?\$[\d,]+\.\d\d$/).first()).toBeVisible()
+  await expect(netWorth.getByText(/^as of /)).toBeVisible()
+  for (const label of ['Cash', 'Investments', 'Credit cards', 'Loans']) {
+    await expect(netWorth.getByRole('link', { name: new RegExp(`^${label}`) })).toBeVisible()
+  }
+  await expect(page.getByRole('region', { name: 'This month' }).getByText(/\$[\d,]+\.\d\d/).first()).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Cash flow' }).getByRole('list', { name: 'Money in and out by month' }).getByRole('listitem')).toHaveCount(6)
+  await expect(page.getByRole('region', { name: 'Cash flow' }).locator('.recharts-bar-rectangle path').first()).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Spending' })).toBeVisible()
+  expect(await page.getByRole('region', { name: 'Calendar' }).getByRole('button', { name: /^\d+ / }).count()).toBeGreaterThanOrEqual(28)
+  await expect(page.getByRole('region', { name: 'Recent transactions' }).getByRole('listitem')).toHaveCount(5)
+
+  await page.screenshot({ path: info.outputPath('dashboard.png'), fullPage: true })
 })
 
 test('WHEN Link a bank is pressed THEN Plaid Link opens', async ({ page }) => {

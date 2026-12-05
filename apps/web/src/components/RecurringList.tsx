@@ -1,6 +1,7 @@
 import { useGetRecurringQuery } from '../api/moneyDetailsApi'
 import { formatDay } from '../dates'
 import { formatAmount } from '../money'
+import { money, moneyIn, muted, panel, row, rowMain, rows, rowSub, rowTitle, rowTitleWithTag, transferBadge } from '../ui'
 
 const FREQUENCY_LABELS: Record<string, string> = {
   WEEKLY: 'Weekly',
@@ -15,26 +16,25 @@ export function RecurringList() {
   const { data, isError } = useGetRecurringQuery()
 
   return (
-    <section aria-label="Recurring" className="panel">
-      <h2>Recurring</h2>
-      {isError && <p className="muted">Couldn't load your recurring money. Press Refresh to try again.</p>}
+    <section aria-label="Recurring" className={panel}>
+      {isError && <p className={muted}>Couldn't load your recurring money. Press Refresh to try again.</p>}
       {data && data.streams.length === 0 && (
-        <p className="muted">Plaid needs a few months of transactions to spot money that comes and goes on a schedule.</p>
+        <p className={muted}>Plaid needs a few months of transactions to spot money that comes and goes on a schedule.</p>
       )}
       {data && data.streams.length > 0 && (
         <>
-          <p className="totals">
+          <p className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-muted">
             <span>
-              In <span className="money in">{formatAmount(data.monthly_in, 'USD')}</span> a month
+              In <span className={moneyIn}>{formatAmount(data.monthly_in, 'USD')}</span> a month
             </span>
             <span>
-              Out <span className="money">{formatAmount(data.monthly_out, 'USD')}</span> a month
+              Out <span className={`${money} text-ink`}>{formatAmount(data.monthly_out, 'USD')}</span> a month
             </span>
             {data.streams.some((stream) => stream.is_transfer) && (
               <span>Transfers between your accounts are not counted.</span>
             )}
           </p>
-          <ul className="rows">
+          <ul className={rows}>
             {data.streams.map((stream) => {
               const details = [
                 FREQUENCY_LABELS[stream.frequency] ?? 'Irregular',
@@ -42,15 +42,15 @@ export function RecurringList() {
                 stream.account_name,
               ]
               return (
-                <li key={stream.id} className="row">
-                  <span className="row-main">
-                    <span>
-                      {stream.merchant_name ?? stream.description}
-                      {stream.is_transfer && <span className="badge transfer">Transfer</span>}
+                <li key={stream.id} className={row}>
+                  <span className={rowMain}>
+                    <span className={rowTitleWithTag}>
+                      <span className={rowTitle}>{stream.merchant_name ?? stream.description}</span>
+                      {stream.is_transfer && <span className={transferBadge}>Transfer</span>}
                     </span>
-                    <span className="row-sub">{details.filter(Boolean).join(' · ')}</span>
+                    <span className={rowSub}>{details.filter(Boolean).join(' · ')}</span>
                   </span>
-                  <span className={`money ${stream.direction === 'inflow' ? 'in' : 'out'}`}>
+                  <span className={stream.direction === 'inflow' ? moneyIn : money}>
                     {formatAmount(stream.average_amount, stream.iso_currency_code)}
                   </span>
                 </li>

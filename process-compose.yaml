@@ -4,7 +4,8 @@ version: "0.5"
 processes:
   api:
     # The dev Hyperdrive is a remote binding, so wrangler needs the Cloudflare token.
-    command: bash -c 'set -a; source ~/.config/moneythread/infra.env; set +a; exec npm run dev'
+    # MONEYTHREAD_DATA=prod-copy runs it on the copy of prod instead (npm run copy:prod makes or refreshes it).
+    command: bash -c 'set -a; source ~/.config/moneythread/infra.env; set +a; if [ "$${MONEYTHREAD_DATA:-dev}" = prod-copy ]; then exec npm run dev:prod-copy; else exec npm run dev; fi'
     working_dir: apps/api
     readiness_probe:
       http_get:

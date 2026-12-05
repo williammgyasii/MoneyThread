@@ -4,7 +4,8 @@ from decimal import Decimal
 import pytest
 
 from moneythread.adapters.plaid_client import RecurringStreams
-from moneythread.services.recurring import is_own_transfer, monthly_amount, monthly_totals, to_recurring_stream_records
+from moneythread.services.recurring import monthly_amount, monthly_totals, to_recurring_stream_records
+from moneythread.services.transfers import is_own_transfer
 from tests.plaid_fakes import plaid_stream as fake_stream
 
 

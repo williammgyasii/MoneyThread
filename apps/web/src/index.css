@@ -1,10 +1,41 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* Quiet and light: a near-white page, white cards with hairline edges; colour is kept for the money. */
+  --color-canvas: #fafafa;
+  --color-surface: #ffffff;
+  --color-raised: #f3f3f5;
+  --color-line: #ebebee;
+  --color-ink: #18181b;
+  --color-ink-muted: #71717a;
+  --color-accent: #3b6cf6;
+  --color-money-in: #1f8f63;
+  --color-money-out: #18181b;
+  --color-gain: #1f8f63;
+  --color-loss: #c8443a;
+  --color-warn: #b7791f;
+
+  --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --animate-rise: rise 0.5s var(--ease-glide) both;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+}
+
 :root {
-  color-scheme: dark;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  background: #0f172a;
-  color: #e2e8f0;
+  color-scheme: light;
 }
 
 body {
-  margin: 0;
+  @apply min-h-dvh bg-canvas font-sans text-ink antialiased;
+  /* Inter's single-storey a reads calmer at small sizes. */
+  font-feature-settings: 'cv11' 1;
 }

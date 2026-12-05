@@ -45,6 +45,15 @@
       // No Access in front of the laptop: requests to localhost act as this person.
       // Sandbox only: each real bank link uses up one of the Trial plan's 10 for good.
       "vars": { "PLAID_ENV": "sandbox", "DEV_USER_EMAIL": "williammgyasii@gmail.com" }
+    },
+    // Local development on a copy of prod (Neon branch prod-copy): real banks, Plaid production. Never deployed.
+    // scripts/dev_prod_copy.sh hands over the branch's connection string and the production secrets at start.
+    // Linking and unlinking are locked: the tokens are prod's, and removing one would unlink the real bank.
+    "prodcopy": {
+      "routes": [],
+      "triggers": { "crons": [] },
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "8bb95b4910804577957f1a81691ea07d" }],
+      "vars": { "PLAID_ENV": "production", "DEV_USER_EMAIL": "williammgyasii@gmail.com", "LOCK_BANK_LINKS": "1" }
     }
   }
 }

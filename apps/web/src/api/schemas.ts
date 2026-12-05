@@ -37,6 +37,13 @@ export const transactionSchema = z.object({
   pending: z.boolean(),
 })
 
+// Who is signed in; bank links are locked when this API runs on a copy of prod.
+export const meSchema = z.object({
+  email: z.string(),
+  bank_links_locked: z.boolean(),
+})
+export type Me = z.infer<typeof meSchema>
+
 export const ledgerSchema = z.object({
   bank_links: z.array(bankLinkSchema),
   accounts: z.array(accountSchema),
@@ -82,6 +89,57 @@ export const recurringSchema = z.object({
   monthly_out: money,
 })
 
+export const dashboardSchema = z.object({
+  net_worth: money,
+  cash: money,
+  investments: money,
+  credit_owed: money,
+  loans_owed: money,
+  as_of: z.iso.datetime({ offset: true }).nullable(),
+})
+
+const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+
+export const cashFlowSchema = z.object({
+  months: z.array(z.object({ month, money_in: money, money_out: money })),
+})
+
+export const spendingSchema = z.object({
+  month,
+  total: money,
+  categories: z.array(z.object({ category: z.string(), amount: money })),
+})
+
+export const calendarSchema = z.object({
+  month,
+  days: z.array(
+    z.object({
+      date: z.iso.date(),
+      // Money out that day so far; null for a day to come or with nothing spent.
+      spent: money.nullable(),
+      items: z.array(
+        z.object({
+          kind: z.enum(['recurring', 'bill']),
+          name: z.string(),
+          // A bill the bank gave no minimum for.
+          amount: money.nullable(),
+          is_transfer: z.boolean(),
+        }),
+      ),
+    }),
+  ),
+})
+
+export const netWorthRanges = ['1W', '1M', '3M', 'YTD', 'ALL'] as const
+
+export const netWorthHistorySchema = z.object({
+  range: z.enum(netWorthRanges),
+  points: z.array(z.object({ date: z.iso.date(), net_worth: money, estimated: z.boolean() })),
+  change: money,
+  // Of the first day's net worth; null when that was zero.
+  change_percent: z.string().regex(/^-?\d+\.\d$/).nullable(),
+})
+
 export const syncSummarySchema = z.object({
   accounts: z.number().int(),
   upserted: z.number().int(),
@@ -101,6 +159,13 @@ export type Liability = z.infer<typeof liabilitySchema>
 export type Liabilities = z.infer<typeof liabilitiesSchema>
 export type RecurringStream = z.infer<typeof recurringStreamSchema>
 export type Recurring = z.infer<typeof recurringSchema>
+export type Dashboard = z.infer<typeof dashboardSchema>
+export type CashFlow = z.infer<typeof cashFlowSchema>
+export type Spending = z.infer<typeof spendingSchema>
+export type Calendar = z.infer<typeof calendarSchema>
+export type NetWorthRange = (typeof netWorthRanges)[number]
+export type NetWorthHistory = z.infer<typeof netWorthHistorySchema>
+export type CalendarItem = Calendar['days'][number]['items'][number]
 
 export type LinkBankRequest = {
   public_token: string

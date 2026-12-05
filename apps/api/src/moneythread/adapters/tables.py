@@ -124,6 +124,15 @@ recurring_streams = Table(
     Index(None, "account_id"),
 )
 
+# One balance per account per day (UTC), the day's last sync winning: the history a net worth chart is drawn from.
+balance_snapshots = Table(
+    "balance_snapshots",
+    metadata,
+    Column("account_id", UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True),
+    Column("day", Date, primary_key=True),
+    Column("current_balance", MONEY, nullable=False),
+)
+
 transactions = Table(
     "transactions",
     metadata,

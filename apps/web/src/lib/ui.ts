@@ -27,6 +27,8 @@ export const badge = 'ml-2 shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium
 export const overdueBadge = `${badge} bg-loss/15 text-loss`
 export const transferBadge = `${badge} bg-raised text-ink-muted`
 export const billBadge = `${badge} bg-warn/15 text-warn`
+export const incomeBadge = `${badge} bg-gain/15 text-gain`
+export const expenseBadge = `${badge} bg-loss/10 text-loss`
 // Not yet settled: the amount can still change, and it isn't in the balance.
 export const pendingBadge = `${badge} bg-warn/15 text-warn`
 export const newBadge = `${badge} bg-brand/15 text-brand`

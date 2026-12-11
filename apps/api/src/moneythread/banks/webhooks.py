@@ -58,7 +58,7 @@ async def act(plaid: Plaid, cipher: Cipher, database: Database, webhook: Webhook
     if link is None:
         log("plaid_webhook_unknown_item", webhook_code=webhook.code)
         return WebhookOutcome.UNKNOWN_ITEM
-    report = await sync_bank_links(plaid, cipher, database, [link])
+    report = await sync_bank_links(plaid, cipher, database, [link], live_balances=False)
     if report.failed:
         _, code = report.failed[0]
         log("plaid_webhook_sync_failed", bank_link_id=str(link.id), plaid_error=code)

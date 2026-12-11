@@ -86,6 +86,10 @@ class TransactionView:
     filed: FiledCategory | None
     category_set_by: str | None
     rule_clash: tuple[UUID, ...] | None
+    # His own words about the row.
+    note: str | None = None
+    # He deleted it: hidden from the list and left out of every total.
+    deleted: bool = False
     # The other side of a move between the reader's own accounts, when one is found.
     counterpart: TransferSide | None = None
 
@@ -148,6 +152,10 @@ class TransactionQuery:
     # Months by their first day.
     months: tuple[dt.date, ...] = ()
     hide_own_transfers: bool = False
+    # Only the payments Plaid counted in this recurring stream.
+    stream_id: UUID | None = None
+    # Only the rows he deleted, instead of only the ones he didn't.
+    deleted: bool = False
 
 
 @dataclass(frozen=True)

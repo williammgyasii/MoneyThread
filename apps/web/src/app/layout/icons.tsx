@@ -25,6 +25,13 @@ export const HomeIcon = () => (
   </Icon>
 )
 
+export const BudgetIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8" />
+    <path d="M12 4v8l5.5 5.5" />
+  </Icon>
+)
+
 export const AccountsIcon = () => (
   <Icon>
     <path d="M3 10 12 4l9 6" />

@@ -31,8 +31,8 @@ def filed_in(code: str) -> str:
 def test_the_list_is_short_and_in_three_types():
     by_type = Counter(category.type for category in STARTER)
 
-    assert len(STARTER) == 17
-    assert by_type == {"income": 2, "expense": 13, "transfer": 2}
+    assert len(STARTER) == 20
+    assert by_type == {"income": 2, "expense": 16, "transfer": 2}
     assert len({category.name for category in STARTER}) == len(STARTER)
 
 
@@ -56,8 +56,12 @@ def test_the_fallback_code_has_a_category():
         ("INCOME_DIVIDENDS", "Other income"),
         ("TRANSFER_IN_DEPOSIT", "Other income"),
         ("LOAN_DISBURSEMENTS_PERSONAL", "Other income"),
-        ("RENT_AND_UTILITIES_RENT", "Rent and utilities"),
-        ("HOME_IMPROVEMENT_FURNITURE", "Rent and utilities"),
+        ("RENT_AND_UTILITIES_RENT", "Rent"),
+        ("RENT_AND_UTILITIES_GAS_AND_ELECTRICITY", "Utilities"),
+        ("RENT_AND_UTILITIES_WATER", "Utilities"),
+        ("RENT_AND_UTILITIES_SEWAGE_AND_WASTE_MANAGEMENT", "Utilities"),
+        ("RENT_AND_UTILITIES_OTHER_UTILITIES", "Utilities"),
+        ("HOME_IMPROVEMENT_FURNITURE", "Utilities"),
         ("RENT_AND_UTILITIES_TELEPHONE", "Bills and subscriptions"),
         ("RENT_AND_UTILITIES_INTERNET_AND_CABLE", "Bills and subscriptions"),
         ("GENERAL_SERVICES_OTHER_GENERAL_SERVICES", "Bills and subscriptions"),
@@ -75,7 +79,7 @@ def test_the_fallback_code_has_a_category():
         ("TRAVEL_FLIGHTS", "Travel"),
         ("TRANSFER_OUT_WIRE", "Family and gifts"),
         ("TRANSFER_OUT_TRANSFER_OUT_FROM_APPS", "Family and gifts"),
-        ("GOVERNMENT_AND_NON_PROFIT_DONATIONS", "Family and gifts"),
+        ("GOVERNMENT_AND_NON_PROFIT_DONATIONS", "Church"),
         ("GENERAL_SERVICES_CHILDCARE", "Family and gifts"),
         ("GENERAL_MERCHANDISE_GIFTS_AND_NOVELTIES", "Family and gifts"),
         ("BANK_FEES_ATM_FEES", "Fees"),
@@ -101,3 +105,7 @@ def test_moves_between_the_readers_own_accounts_are_transfers():
     types = {category.name: category.type for category in STARTER}
 
     assert {code: types[filed_in(code)] for code in OWN_TRANSFERS} == {code: "transfer" for code in OWN_TRANSFERS}
+
+
+def test_tithe_takes_no_plaid_code_its_rows_come_from_his_rules():
+    assert next(category for category in STARTER if category.name == "Tithe").plaid_codes == ()

@@ -44,7 +44,7 @@ async def link_bank(
             access_token_encrypted=sealed,
         )
     )
-    bank_sync = await sync_bank_link(plaid, cipher, database, bank_link, wait_for_first_data=True, **sync_options)
+    bank_sync = await sync_bank_link(plaid, cipher, database, bank_link, live_balances=True, wait_for_first_data=True, **sync_options)
     synced = await database.run(lambda connection: bank_links_store.get_for_user(connection, user.id, bank_link.id))
     return LinkedBank(bank_link=synced or bank_link, sync=bank_sync.summary)
 
@@ -65,7 +65,7 @@ async def unlink_bank(plaid: Plaid, cipher: Cipher, database: Database, user: Us
 
 async def sync_all(plaid: Plaid, cipher: Cipher, database: Database, user: User) -> SyncSummary:
     bank_links = await database.run(lambda connection: bank_links_store.list_for_user(connection, user.id))
-    report = await sync_bank_links(plaid, cipher, database, bank_links)
+    report = await sync_bank_links(plaid, cipher, database, bank_links, live_balances=True)
     if report.failed:
         _, code = report.failed[0]
         raise PlaidError(code, "a bank could not be synced; the others were")

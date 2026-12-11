@@ -9,7 +9,8 @@ import type { Calendar, CashFlow, Dashboard, NetWorthHistory, Spending } from '@
 import type { Liability, Recurring, RecurringStream } from '@/features/planning/schemas'
 import { categoriesById, type Categories } from '@/features/categories/schemas'
 import type { Transaction, TransactionDetail, TransactionFacets } from '@/features/transactions/schemas'
-import { addMonths, localDay, monthTag, recentMonths } from '@/lib/dates'
+import type { Budget } from '@/features/budgets/schemas'
+import { addMonths, formatMonthTitle, localDay, monthTag, recentMonths } from '@/lib/dates'
 import { makeStore } from '@/app/store/store'
 
 type PlaidConfig = { token: string | null; receivedRedirectUri?: string; onSuccess: (t: string, m: unknown) => void }
@@ -90,6 +91,8 @@ const uber: Transaction = {
   category: filed('c-taxis'),
   category_set_by: 'plaid',
   rule_clash: [],
+  note: null,
+  deleted: false,
   plaid_category: 'TRANSPORTATION',
   plaid_category_detailed: 'TRANSPORTATION_TAXIS_AND_RIDE_SHARES',
   pending: false,
@@ -211,18 +214,21 @@ const netflix: RecurringStream = {
   last_date: '2026-11-15',
   predicted_next_date: '2026-12-15',
   category: 'ENTERTAINMENT',
-  is_transfer: false,
+  ask: false,
+  cancelled: false,
+  category_id: 'c-restaurants',
 }
 
-const cardPayment: RecurringStream = {
+const royalFarms: RecurringStream = {
   ...netflix,
-  id: 'rs-3',
-  description: 'CREDIT CARD PAYMENT',
-  merchant_name: null,
-  average_amount: '-640.50',
-  monthly_amount: '-640.50',
-  category: 'LOAN_PAYMENTS',
-  is_transfer: true,
+  id: 'rs-4',
+  description: 'ROYAL FARMS',
+  merchant_name: 'Royal Farms',
+  frequency: 'WEEKLY',
+  average_amount: '-40.00',
+  monthly_amount: '-173.33',
+  predicted_next_date: '2026-12-13',
+  ask: true,
 }
 
 const pay: RecurringStream = {
@@ -238,7 +244,7 @@ const pay: RecurringStream = {
   category: 'INCOME',
 }
 
-const nothingRecurs: Recurring = { streams: [], monthly_in: '0.00', monthly_out: '0.00' }
+const nothingRecurs: Recurring = { streams: [], hidden: [], monthly_in: '0.00', monthly_out: '0.00' }
 
 const nothingYet: Dashboard = {
   net_worth: '0.00',
@@ -297,8 +303,7 @@ const dueThisMonth: Calendar = {
   days: [
     { date: `${thisMonth}-02`, spent: '-80.00', items: [] },
     { date: `${thisMonth}-03`, spent: '-1240.00', items: [] },
-    { date: `${thisMonth}-04`, spent: null, items: [{ kind: 'bill', name: 'Plaid Credit Card', amount: '-35.00', is_transfer: false }] },
-    { date: `${thisMonth}-09`, spent: null, items: [{ kind: 'recurring', name: 'CARD PAYMENT', amount: '-640.50', is_transfer: true }] },
+    { date: `${thisMonth}-04`, spent: null, items: [{ kind: 'bill', name: 'Plaid Credit Card', amount: '-35.00', category_id: null, stream_id: null, state: null, transaction_id: null }] },
   ],
 }
 
@@ -319,6 +324,9 @@ let cashFlow: unknown
 let spending: unknown
 let totals: unknown
 let summary: unknown
+let budget: Budget
+let budgetFails: boolean
+let budgetLoadFails: boolean
 let calendar: unknown
 let history: unknown
 let me: { email: string; bank_links_locked: boolean }
@@ -340,7 +348,8 @@ function json(body: unknown, status = 200) {
 // Pages the way the API does: `cursor` is where the next page starts, `q` matches the name or merchant.
 function transactionsPage(params: URLSearchParams) {
   const q = params.get('q')?.toLowerCase()
-  const matching = q ? transactions.filter((t) => `${t.name} ${t.merchant_name ?? ''}`.toLowerCase().includes(q)) : transactions
+  const shown = transactions.filter((t) => t.deleted === (params.get('deleted') === 'true'))
+  const matching = q ? shown.filter((t) => `${t.name} ${t.merchant_name ?? ''}`.toLowerCase().includes(q)) : shown
   const size = Number(params.get('page_size') ?? 50)
   const start = Number(params.get('cursor') ?? 0)
   const next = start + size < matching.length ? String(start + size) : null
@@ -407,6 +416,19 @@ function ruleAnswer(method: string, pathname: string, body: Partial<Rule> & { po
   return json({ rule: changed, moved: 0 })
 }
 
+// Moves a category between budgeted and not, the way the API does; left is the amount less what's in.
+function setBudgetAnswer(pathname: string, amount: string | null) {
+  if (budgetFails) return json({ detail: 'boom' }, 500)
+  const id = pathname.split('/')[3]
+  const was = [...budget.budgeted, ...budget.not_budgeted].find((row) => row.category.id === id)!
+  const rest = { budgeted: budget.budgeted.filter((row) => row.category.id !== id), not_budgeted: budget.not_budgeted.filter((row) => row.category.id !== id) }
+  budget =
+    amount === null
+      ? { ...budget, ...rest, not_budgeted: [...rest.not_budgeted, { category: was.category, actual: was.actual, suggested: null }] }
+      : { ...budget, ...rest, budgeted: [...rest.budgeted, { category: was.category, amount, actual: was.actual, left: (Number(amount) - Number(was.actual)).toFixed(2), standing: 'on_track' }] }
+  return json({ amount })
+}
+
 function fakeApi(options: { failWith?: number } = {}) {
   vi.stubGlobal(
     'fetch',
@@ -419,6 +441,22 @@ function fakeApi(options: { failWith?: number } = {}) {
       if (options.failWith) return json({ detail: 'boom' }, options.failWith)
       if (call === 'GET /api/me') return json(me)
       if (call.startsWith('GET /api/ledger')) return json(ledger)
+      if (call.startsWith('GET /api/accounts/history')) return json({ accounts: [] })
+      if (request.method === 'PUT' && pathname.endsWith('/note')) {
+        const { note } = JSON.parse(text) as { note: string }
+        const id = pathname.split('/')[3]
+        const kept = note.trim() || null
+        transactions = transactions.map((t) => (t.id === id ? { ...t, note: kept } : t))
+        details = details.map((d) => (d.id === id ? { ...d, note: kept } : d))
+        return json({ ...(details.find((d) => d.id === id) ?? transactions.find((t) => t.id === id)), note: kept })
+      }
+      if (request.method === 'PUT' && pathname.endsWith('/deleted')) {
+        const { deleted } = JSON.parse(text) as { deleted: boolean }
+        const id = pathname.split('/')[3]
+        transactions = transactions.map((t) => (t.id === id ? { ...t, deleted } : t))
+        details = details.map((d) => (d.id === id ? { ...d, deleted } : d))
+        return json({ ...(details.find((d) => d.id === id) ?? transactions.find((t) => t.id === id)), deleted })
+      }
       if (request.method === 'PATCH' && pathname.startsWith('/api/transactions/')) {
         if (pickFails) return json({ detail: 'boom' }, 500)
         const row = transactions.find((t) => pathname === `/api/transactions/${t.id}`)!
@@ -430,6 +468,8 @@ function fakeApi(options: { failWith?: number } = {}) {
       if (pathname === '/api/transactions/facets') return json(facets)
       if (pathname === '/api/categories/totals') return json(totals)
       if (pathname.endsWith('/summary') && pathname.startsWith('/api/categories/')) return json(summary)
+      if (pathname === '/api/budget') return budgetLoadFails ? json({ detail: 'boom' }, 500) : json({ ...budget, month: new URLSearchParams(search).get('month') })
+      if (request.method === 'PUT' && pathname.endsWith('/budget')) return setBudgetAnswer(pathname, (JSON.parse(text) as { amount: string | null }).amount)
       if (call === 'GET /api/categories') return json(categoryState)
       if (pathname.startsWith('/api/category-rules')) return ruleAnswer(request.method, pathname, text ? JSON.parse(text) : {})
       if (request.method === 'DELETE' && pathname.startsWith('/api/categories/')) {
@@ -449,6 +489,17 @@ function fakeApi(options: { failWith?: number } = {}) {
       if (pathname === '/api/transactions') return json(transactionsAnswer ?? transactionsPage(new URL(request.url).searchParams))
       if (call === 'GET /api/liabilities') return json(liabilities)
       if (call === 'GET /api/recurring') return json(recurring)
+      if (request.method === 'PUT' && pathname.startsWith('/api/recurring/')) {
+        const answered = [...recurring.streams, ...recurring.hidden].find((s) => pathname === `/api/recurring/${s.id}/answer`)
+        const others = (streams: RecurringStream[]) => streams.filter((s) => s !== answered)
+        if (answered) {
+          const { recurring: yes, cancelled = false } = JSON.parse(text) as { recurring: boolean; cancelled?: boolean }
+          recurring = yes
+            ? { ...recurring, streams: [...others(recurring.streams), { ...answered, ask: false, cancelled: false }], hidden: others(recurring.hidden) }
+            : { ...recurring, streams: others(recurring.streams), hidden: [...others(recurring.hidden), { ...answered, cancelled }] }
+        }
+        return json(null, 204)
+      }
       if (call.startsWith('GET /api/dashboard')) return json(dashboard)
       if (call.startsWith('GET /api/cash-flow')) return json(cashFlow)
       if (call.startsWith('GET /api/spending')) return json(spending)
@@ -488,6 +539,9 @@ beforeEach(() => {
   spending = { month: thisMonth, total: '0.00', categories: [] }
   totals = nothingSpent
   summary = taxisSummary
+  budget = structuredClone(decemberBudget)
+  budgetFails = false
+  budgetLoadFails = false
   calendar = { month: thisMonth, days: [] }
   history = { range: '1M', points: [{ date: localDay(), net_worth: '0.00', estimated: false }], change: '0.00', change_percent: null }
   me = { email: 'williammgyasii@gmail.com', bank_links_locked: false }
@@ -512,31 +566,50 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Link a bank' })).toBeInTheDocument()
   })
 
-  it('WHEN a bank has a logo THEN the accounts page shows it beside the bank’s name', async () => {
+  it('WHEN a bank has a logo THEN the accounts page shows it once, on the bank its accounts sit under', async () => {
     ledger = { bank_links: [platypus], accounts: [checking] }
     fakeApi()
     openAt('/accounts')
 
-    const heading = await screen.findByRole('heading', { name: 'First Platypus Bank' })
-    expect(heading.closest('.flex')?.querySelector('img')).toHaveAttribute('src', '/api/bank-links/bl-1/logo')
+    const bank = await screen.findByRole('region', { name: `Cash at ${checking.institution_name}` })
+    expect(within(bank).getByRole('button', { name: /Plaid Checking ••0000/ })).toBeInTheDocument()
+    expect(bank.querySelectorAll('img')).toHaveLength(1)
+    expect(bank.querySelector('img')).toHaveAttribute('src', '/api/bank-links/bl-1/logo')
   })
 
-  it('WHEN Plaid says when it last reached a bank THEN the accounts page says how long ago, with the time on hover', async () => {
+  it('WHEN Plaid says when it last reached a bank THEN the account’s sheet says how long ago, with the time on hover', async () => {
     const checked = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString()
     ledger = { bank_links: [{ ...platypus, plaid_checked_at: checked }], accounts: [checking] }
     fakeApi()
     openAt('/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: /Plaid Checking ••0000/ }))
 
-    const freshness = await screen.findByText('Plaid checked 3 h ago')
+    const freshness = await within(screen.getByRole('dialog')).findByText(/Plaid checked 3 h ago/)
     expect(freshness).toHaveAttribute('title', expect.stringContaining('Plaid last reached First Platypus Bank'))
   })
 
-  it('WHEN Plaid has not said yet THEN the accounts page says nothing about it', async () => {
+  it('WHEN he picks 1W inside an account’s sheet THEN the sheet measures over a week, and so does the page behind it', async () => {
     ledger = { bank_links: [platypus], accounts: [checking] }
     fakeApi()
     openAt('/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: /Plaid Checking ••0000/ }))
+    const sheet = await screen.findByRole('dialog')
 
-    await screen.findByRole('heading', { name: 'First Platypus Bank' })
+    await userEvent.click(within(sheet).getByRole('radio', { name: '1W' }))
+
+    expect(within(sheet).getByRole('radio', { name: '1W' })).toHaveAttribute('aria-checked', 'true')
+    expect(sheet).toHaveTextContent('in 1W')
+    await userEvent.keyboard('{Escape}')
+    expect(await screen.findByRole('radio', { name: '1W' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('WHEN Plaid has not said yet THEN the account’s sheet says nothing about it', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    fakeApi()
+    openAt('/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: /Plaid Checking ••0000/ }))
+
+    await screen.findByRole('dialog')
     expect(screen.queryByText(/Plaid checked/)).not.toBeInTheDocument()
   })
 
@@ -596,9 +669,8 @@ describe('App', () => {
     fakeApi()
     openAt('/accounts')
 
-    const accounts = await screen.findByRole('region', { name: 'Accounts' })
-    expect(within(accounts).getByText('$110.00')).toBeInTheDocument()
-    expect(within(accounts).getByText('-$410.00')).toBeInTheDocument()
+    expect(within(await screen.findByRole('region', { name: 'Cash' })).getAllByText('$110.00').length).toBeGreaterThan(0)
+    expect(within(screen.getByRole('region', { name: 'Credit cards' })).getAllByText('-$410.00').length).toBeGreaterThan(0)
   })
 
   it('WHEN you press Refresh on the Dashboard THEN it syncs the banks and reloads every tile', async () => {
@@ -615,22 +687,23 @@ describe('App', () => {
     for (const tile of tiles) await waitFor(() => expect(asked(tile)).toHaveLength(2))
   })
 
-  it('WHEN a balance was asked of the bank live THEN the account says as of when', async () => {
+  it('WHEN a balance was asked of the bank live THEN the account’s sheet says as of when', async () => {
     ledger = { bank_links: [platypus], accounts: [{ ...checking, balance_as_of: '2026-12-03T06:04:00Z' }] }
     fakeApi()
     openAt('/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: /Plaid Checking ••0000/ }))
 
-    const accounts = await screen.findByRole('region', { name: 'Accounts' })
-    expect(within(accounts).getByText(/as of Dec 3, 1:04 AM/)).toBeInTheDocument()
+    expect(await within(screen.getByRole('dialog')).findByText(/as of Dec 3, 1:04 AM/)).toBeInTheDocument()
   })
 
   it('WHEN a balance is the one cached at the last sync THEN no time is claimed for it', async () => {
     ledger = { bank_links: [platypus], accounts: [checking] }
     fakeApi()
     openAt('/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: /Plaid Checking ••0000/ }))
 
-    const accounts = await screen.findByRole('region', { name: 'Accounts' })
-    expect(within(accounts).queryByText(/as of/)).not.toBeInTheDocument()
+    await screen.findByRole('dialog')
+    expect(screen.queryByText(/as of/)).not.toBeInTheDocument()
   })
 
   it('WHEN a card has a bill THEN Bills shows when it is due, the minimum and the APR', async () => {
@@ -673,49 +746,269 @@ describe('App', () => {
     expect(loan).toHaveTextContent('5.25% interest')
   })
 
-  it('WHEN money comes and goes on a schedule THEN Recurring lists it, how often, and the monthly totals', async () => {
+  it('WHEN Plaid has only just spotted Royal Farms THEN Recurring asks if it is recurring, and Yes keeps it and stops asking', async () => {
     ledger = { bank_links: [platypus], accounts: [checking] }
-    recurring = { streams: [pay, netflix], monthly_in: '5416.67', monthly_out: '-15.49' }
+    recurring = { streams: [netflix, royalFarms], hidden: [], monthly_in: '0.00', monthly_out: '-188.82' }
     fakeApi()
     openAt('/recurring')
 
-    const section = await screen.findByRole('region', { name: 'Recurring' })
-    await within(section).findByText('Netflix')
-    expect(section).toHaveTextContent('In +$5,416.67 a month')
-    expect(section).toHaveTextContent('Out -$15.49 a month')
-    const [payRow, netflixRow] = within(section).getAllByRole('listitem')
-    expect(payRow).toHaveTextContent('PAYROLL')
+    const question = await screen.findByRole('region', { name: 'Is Royal Farms recurring?' })
+    expect(question).toHaveTextContent('-$40.00 · Weekly · next Dec 13')
+    expect(screen.queryByRole('region', { name: 'Is Netflix recurring?' })).not.toBeInTheDocument()
+    await userEvent.click(within(question).getByRole('button', { name: 'Yes, it’s recurring' }))
+
+    await waitFor(() => expect(bodies['PUT /api/recurring/rs-4/answer']).toEqual({ recurring: true }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Is Royal Farms recurring?' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: /^Hidden/ })).not.toBeInTheDocument()
+  })
+
+  it('WHEN he says Royal Farms is not recurring THEN it is sent as no and moves to the hidden list', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [netflix, royalFarms], hidden: [], monthly_in: '0.00', monthly_out: '-188.82' }
+    fakeApi()
+    openAt('/recurring')
+
+    const question = await screen.findByRole('region', { name: 'Is Royal Farms recurring?' })
+    await userEvent.click(within(question).getByRole('button', { name: 'No' }))
+
+    await waitFor(() => expect(bodies['PUT /api/recurring/rs-4/answer']).toEqual({ recurring: false }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Hidden (1)' }))
+    expect(screen.getByRole('list', { name: 'Not recurring' })).toHaveTextContent('Royal Farms')
+  })
+
+  it('WHEN the month has recurring payments and a bill THEN the calendar shows each on its day, in its category’s colour', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [netflix], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
+    calendar = {
+      month: thisMonth,
+      days: [
+        { date: `${thisMonth}-04`, spent: null, items: [{ kind: 'bill', name: 'Savor', amount: '-35.00', category_id: null, stream_id: null, state: null, transaction_id: null }] },
+        { date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: 'c-restaurants', stream_id: 'rs-1', state: 'upcoming', transaction_id: null }] },
+      ],
+    }
+    fakeApi()
+    openAt('/recurring')
+
+    const month = await screen.findByRole('region', { name: 'Recurring calendar' })
+    const fifteenth = await within(month).findByRole('button', { name: /^15 .*1 due/ })
+    const chip = within(fifteenth).getByText('Netflix').closest('[data-chip]')
+    expect(chip).toHaveStyle({ borderLeftColor: '#ea7a1a' })
+    expect(within(month).getByRole('button', { name: /^4 / })).toHaveTextContent('Savor')
+  })
+
+  it('WHEN pay came in, is due later, or is late THEN each chip and day panel says paid, upcoming or not in yet', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [pay], hidden: [], monthly_in: '5416.67', monthly_out: '0.00' }
+    const payOn = (day: string, state: 'paid' | 'upcoming' | 'late') => ({
+      date: `${thisMonth}-${day}`,
+      spent: null,
+      items: [{ kind: 'recurring' as const, name: 'PAYROLL', amount: '2500.00', category_id: null, stream_id: 'rs-2', state, transaction_id: null }],
+    })
+    calendar = { month: thisMonth, days: [payOn('03', 'paid'), payOn('06', 'late'), payOn('17', 'upcoming')] }
+    fakeApi()
+    openAt('/recurring')
+
+    const month = await screen.findByRole('region', { name: 'Recurring calendar' })
+    const chipOn = async (day: number) => within(await within(month).findByRole('button', { name: new RegExp(`^${day} .*1 due`) })).getByText('PAYROLL').closest('[data-chip]')
+    expect([(await chipOn(3))?.getAttribute('data-state'), (await chipOn(6))?.getAttribute('data-state'), (await chipOn(17))?.getAttribute('data-state')]).toEqual(['paid', 'late', 'upcoming'])
+    for (const [day, word] of [[3, 'Paid'], [6, 'Not in yet'], [17, 'Upcoming']] as const) {
+      await userEvent.click(await within(month).findByRole('button', { name: new RegExp(`^${day} .*1 due`) }))
+      const panel = await screen.findByRole('region', { name: new RegExp(`^${day} `) })
+      expect(within(panel).getByText(word)).toBeInTheDocument()
+    }
+    expect(await chipOn(3)).toHaveTextContent('✓ PAYROLL')
+    expect(await chipOn(17)).not.toHaveTextContent('✓')
+  })
+
+  it('WHEN he clicks a day THEN each thing due is tagged income or expense, with its category, how often, and when it last and next comes', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [netflix, { ...pay, predicted_next_date: `${thisMonth}-15` }], hidden: [], monthly_in: '5416.67', monthly_out: '-15.49' }
+    calendar = {
+      month: thisMonth,
+      days: [
+        {
+          date: `${thisMonth}-15`,
+          spent: null,
+          items: [
+            { kind: 'recurring', name: 'PAYROLL', amount: '2500.00', category_id: null, stream_id: 'rs-2', state: 'upcoming', transaction_id: null },
+            { kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: 'c-restaurants', stream_id: 'rs-1', state: 'upcoming', transaction_id: null },
+          ],
+        },
+      ],
+    }
+    fakeApi()
+    openAt('/recurring')
+
+    const month = await screen.findByRole('region', { name: 'Recurring calendar' })
+    const fifteenth = await within(month).findByRole('button', { name: /^15 .*2 due/ })
+    await userEvent.click(fifteenth)
+
+    expect(fifteenth).toHaveAttribute('aria-pressed', 'true')
+    const day = await screen.findByRole('region', { name: /^15 / })
+    const [payRow, netflixRow] = within(within(day).getByRole('list', { name: 'Due' })).getAllByRole('listitem')
+    expect(within(payRow).getByText('Income')).toBeInTheDocument()
     expect(payRow).toHaveTextContent('Every 2 weeks')
-    expect(payRow).toHaveTextContent('+$2,500.00')
-    expect(netflixRow).toHaveTextContent('Monthly')
-    expect(netflixRow).toHaveTextContent('next Dec 15')
-    expect(netflixRow).toHaveTextContent('-$15.49')
-    expect(netflixRow).not.toHaveTextContent('Transfer')
+    expect(within(payRow).getByText('No category')).toBeInTheDocument()
+    expect(within(netflixRow).getByText('Expense')).toBeInTheDocument()
+    expect(within(netflixRow).getByText('Restaurants')).toHaveStyle({ backgroundColor: 'rgba(234, 122, 26, 0.15)' })
+    expect(netflixRow).toHaveTextContent('Monthly · last Nov 15 · next Dec 15')
+    expect(within(day).queryByText(/went through/i)).not.toBeInTheDocument()
+    await userEvent.click(within(day).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('region', { name: /^15 / })).not.toBeInTheDocument()
   })
 
-  it('WHEN a stream only moves money between your own accounts THEN it is marked Transfer and the totals say transfers are left out', async () => {
+  it('WHEN Netflix never was recurring and he says so from its day THEN it is sent as no and moves to the hidden list', async () => {
     ledger = { bank_links: [platypus], accounts: [checking] }
-    recurring = { streams: [cardPayment, netflix], monthly_in: '0.00', monthly_out: '-15.49' }
+    recurring = { streams: [netflix], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
+    calendar = {
+      month: thisMonth,
+      days: [{ date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: 'c-restaurants', stream_id: 'rs-1', state: 'upcoming', transaction_id: null }] }],
+    }
     fakeApi()
     openAt('/recurring')
 
-    const section = await screen.findByRole('region', { name: 'Recurring' })
-    const [cardRow] = await within(section).findAllByRole('listitem')
-    expect(cardRow).toHaveTextContent('CREDIT CARD PAYMENT')
-    expect(within(cardRow).getByText('Transfer')).toBeInTheDocument()
-    expect(section).toHaveTextContent('Out -$15.49 a month')
-    expect(section).toHaveTextContent('Transfers between your accounts are not counted')
+    await userEvent.click(await within(await screen.findByRole('region', { name: 'Recurring calendar' })).findByRole('button', { name: /^15 .*1 due/ }))
+    const day = await screen.findByRole('region', { name: /^15 / })
+    await userEvent.click(within(day).getByRole('button', { name: 'More for Netflix' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Not recurring' }))
+
+    await waitFor(() => expect(bodies['PUT /api/recurring/rs-1/answer']).toEqual({ recurring: false }))
+    expect(await screen.findByRole('button', { name: 'Hidden (1)' })).toBeInTheDocument()
   })
 
-  it('WHEN no stream is a transfer THEN the totals carry no transfer note', async () => {
+  it('WHEN a payment came in and he views its transaction THEN its full details open on Recurring, and closing them leaves him there', async () => {
     ledger = { bank_links: [platypus], accounts: [checking] }
-    recurring = { streams: [netflix], monthly_in: '0.00', monthly_out: '-15.49' }
+    recurring = { streams: [netflix], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
+    calendar = {
+      month: thisMonth,
+      days: [{ date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: 'c-restaurants', stream_id: 'rs-1', state: 'paid', transaction_id: 't-1' }] }],
+    }
     fakeApi()
     openAt('/recurring')
 
-    const section = await screen.findByRole('region', { name: 'Recurring' })
-    await within(section).findByText('Netflix')
-    expect(section).not.toHaveTextContent('Transfers between your accounts')
+    await userEvent.click(await within(await screen.findByRole('region', { name: 'Recurring calendar' })).findByRole('button', { name: /^15 .*1 due/ }))
+    await userEvent.click(within(await screen.findByRole('region', { name: /^15 / })).getByRole('button', { name: 'More for Netflix' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'View transaction' }))
+
+    expect(await screen.findByRole('dialog', { name: /Uber/ })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/recurring')
+
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Uber/ })).not.toBeInTheDocument())
+    expect(screen.getByRole('region', { name: 'Recurring calendar' })).toBeInTheDocument()
+  })
+
+  it('WHEN a payment is still to come THEN its ⋯ has no View transaction, only Related transactions', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [netflix], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
+    calendar = {
+      month: thisMonth,
+      days: [{ date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: 'c-restaurants', stream_id: 'rs-1', state: 'upcoming', transaction_id: null }] }],
+    }
+    fakeApi()
+    openAt('/recurring')
+
+    await userEvent.click(await within(await screen.findByRole('region', { name: 'Recurring calendar' })).findByRole('button', { name: /^15 .*1 due/ }))
+    await userEvent.click(within(await screen.findByRole('region', { name: /^15 / })).getByRole('button', { name: 'More for Netflix' }))
+
+    expect(await screen.findByRole('menuitem', { name: 'Related transactions' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'View transaction' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN he cancelled Netflix and says so from its day THEN it is sent as cancelled and the hidden list marks it Cancelled', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [netflix], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
+    calendar = {
+      month: thisMonth,
+      days: [{ date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: 'c-restaurants', stream_id: 'rs-1', state: 'upcoming', transaction_id: null }] }],
+    }
+    fakeApi()
+    openAt('/recurring')
+
+    await userEvent.click(await within(await screen.findByRole('region', { name: 'Recurring calendar' })).findByRole('button', { name: /^15 .*1 due/ }))
+    await userEvent.click(within(await screen.findByRole('region', { name: /^15 / })).getByRole('button', { name: 'More for Netflix' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Cancelled' }))
+
+    await waitFor(() => expect(bodies['PUT /api/recurring/rs-1/answer']).toEqual({ recurring: false, cancelled: true }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Hidden (1)' }))
+    const [row] = within(screen.getByRole('list', { name: 'Not recurring' })).getAllByRole('listitem')
+    expect(within(row).getByText('Cancelled')).toBeInTheDocument()
+  })
+
+  it('WHEN he opens a stream’s related transactions THEN a sheet lists the payments Plaid counted in it, each with its account', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [netflix], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
+    calendar = {
+      month: thisMonth,
+      days: [{ date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: 'c-restaurants', stream_id: 'rs-1', state: 'upcoming', transaction_id: null }] }],
+    }
+    transactionsAnswer = { transactions: [{ ...uber, merchant_name: 'Netflix', amount: '-15.49' }], total: 1, next_cursor: null }
+    fakeApi()
+    openAt('/recurring')
+
+    await userEvent.click(await within(await screen.findByRole('region', { name: 'Recurring calendar' })).findByRole('button', { name: /^15 .*1 due/ }))
+    await userEvent.click(within(await screen.findByRole('region', { name: /^15 / })).getByRole('button', { name: 'More for Netflix' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Related transactions' }))
+
+    const sheet = await screen.findByRole('dialog', { name: 'Netflix' })
+    await waitFor(() => expect(calls.some((c) => c.startsWith('GET /api/transactions') && c.includes('stream=rs-1'))).toBe(true))
+    const table = await within(sheet).findByRole('table', { name: 'Payments for Netflix' })
+    expect(table).toHaveTextContent('Plaid Checking ••0000')
+    expect(table).toHaveTextContent('-$15.49')
+  })
+
+  it('WHEN he shows a hidden stream again THEN it is sent as recurring and the hidden list empties', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [], hidden: [netflix], monthly_in: '0.00', monthly_out: '0.00' }
+    fakeApi()
+    openAt('/recurring')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Hidden (1)' }))
+    const hidden = screen.getByRole('list', { name: 'Not recurring' })
+    expect(hidden).toHaveTextContent('Netflix')
+    await userEvent.click(within(hidden).getByRole('button', { name: 'Show Netflix again' }))
+
+    await waitFor(() => expect(bodies['PUT /api/recurring/rs-1/answer']).toEqual({ recurring: true }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Hidden/ })).not.toBeInTheDocument())
+  })
+
+  it('WHEN Recurring opens THEN today is picked and its day is shown', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    fakeApi()
+    openAt('/recurring')
+
+    const month = await screen.findByRole('region', { name: 'Recurring calendar' })
+    const today = Number(localDay().slice(8))
+    expect(await within(month).findByRole('button', { name: new RegExp(`^${today} `) })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('region', { name: new RegExp(`^${today} `) })).toBeInTheDocument()
+  })
+
+  it('WHEN he has moved to another month and presses Today THEN this month comes back with today picked', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    fakeApi()
+    openAt('/recurring')
+    const month = await screen.findByRole('region', { name: 'Recurring calendar' })
+
+    await userEvent.click(within(month).getByRole('button', { name: 'Next month' }))
+    expect(within(month).queryByRole('button', { pressed: true })).not.toBeInTheDocument()
+    await userEvent.click(within(month).getByRole('button', { name: 'Today' }))
+
+    const today = Number(localDay().slice(8))
+    expect(await within(month).findByRole('button', { name: new RegExp(`^${today} `), pressed: true })).toBeInTheDocument()
+  })
+
+  it('WHEN money comes in on a calendar day THEN its chip is marked as income', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [pay], hidden: [], monthly_in: '5416.67', monthly_out: '0.00' }
+    calendar = {
+      month: thisMonth,
+      days: [{ date: `${thisMonth}-10`, spent: null, items: [{ kind: 'recurring', name: 'PAYROLL', amount: '2500.00', category_id: null, stream_id: 'rs-2', state: 'upcoming', transaction_id: null }] }],
+    }
+    fakeApi()
+    openAt('/recurring')
+
+    const tenth = await within(await screen.findByRole('region', { name: 'Recurring calendar' })).findByRole('button', { name: /^10 .*1 due/ })
+    expect(within(tenth).getByText('PAYROLL').closest('[data-chip]')).toHaveAttribute('data-income')
   })
 
   it('WHEN nothing recurs yet THEN Recurring says Plaid needs more history', async () => {
@@ -743,6 +1036,7 @@ describe('App', () => {
     fakeApi()
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     openAt('/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: /Plaid Checking ••0000/ }))
 
     await userEvent.click(await screen.findByRole('button', { name: 'Unlink First Platypus Bank' }))
 
@@ -766,11 +1060,12 @@ describe('App', () => {
     fakeApi()
     vi.spyOn(window, 'confirm').mockReturnValue(false)
     openAt('/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: /Plaid Checking ••0000/ }))
 
     await userEvent.click(await screen.findByRole('button', { name: 'Unlink First Platypus Bank' }))
 
     expect(calls).not.toContain('DELETE /api/bank-links/bl-1')
-    expect(screen.getByText('Plaid Checking ••0000')).toBeInTheDocument()
+    expect(screen.getAllByText('Plaid Checking ••0000').length).toBeGreaterThan(0)
   })
 
   it('WHEN the API answers with the wrong shape THEN it says so instead of showing wrong numbers', async () => {
@@ -790,7 +1085,7 @@ describe('App', () => {
   })
 })
 
-const PAGES = ['Home', 'Accounts', 'Transactions', 'Categories', 'Recurring', 'Bills']
+const PAGES = ['Home', 'Accounts', 'Transactions', 'Categories', 'Budget', 'Recurring', 'Bills']
 const GREETING = /^Good (morning|afternoon|evening)$/
 
 function openAt(path: string) {
@@ -806,7 +1101,7 @@ describe('App shell', () => {
   beforeEach(() => {
     ledger = { bank_links: [platypus], accounts: [checking, creditCard] }
     liabilities = { liabilities: [cardBill] }
-    recurring = { streams: [netflix], monthly_in: '0.00', monthly_out: '-15.49' }
+    recurring = { streams: [netflix], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
   })
 
   it('WHEN the app opens at / THEN the sidebar lists every page and Home is the current one', async () => {
@@ -835,7 +1130,7 @@ describe('App shell', () => {
   it.each([
     ['/accounts', 'Accounts', 'Plaid Checking ••0000'],
     ['/transactions', 'Transactions', 'Uber'],
-    ['/recurring', 'Recurring', 'Netflix'],
+    ['/recurring', 'Recurring', 'Click a day for details'],
     ['/bills', 'Bills', 'Due Dec 4'],
   ])('WHEN you open %s directly THEN the %s page shows', async (path, title, content) => {
     fakeApi()
@@ -930,7 +1225,7 @@ function region(name: string) {
 describe('Dashboard', () => {
   beforeEach(() => {
     ledger = { bank_links: [platypus], accounts: [checking, creditCard] }
-    recurring = { streams: [pay, netflix], monthly_in: '5416.67', monthly_out: '-15.49' }
+    recurring = { streams: [pay, netflix], hidden: [], monthly_in: '5416.67', monthly_out: '-15.49' }
     dashboard = worth
     cashFlow = sixMonths
     spending = decemberSpending
@@ -1111,14 +1406,18 @@ describe('Dashboard', () => {
     expect(due).toHaveTextContent('-$35.00')
   })
 
-  it('WHEN a recurring payment on the Calendar is your own transfer THEN it is tagged Transfer', async () => {
+  it('WHEN a recurring payment already came in THEN Home’s day says Paid', async () => {
+    calendar = {
+      month: thisMonth,
+      days: [{ date: `${thisMonth}-03`, spent: null, items: [{ kind: 'recurring', name: 'PAYROLL', amount: '2500.00', category_id: null, stream_id: 'rs-2', state: 'paid', transaction_id: null }] }],
+    }
     fakeApi()
     openAt('/')
 
     const tile = await region('Calendar')
-    await userEvent.click(await within(tile).findByRole('button', { name: /^9 .*1 due/ }))
+    await userEvent.click(await within(tile).findByRole('button', { name: /^3 .*1 due/ }))
 
-    expect(within(tile).getByRole('list', { name: /^Due / })).toHaveTextContent('Transfer')
+    expect(within(within(tile).getByRole('list', { name: /^Due / })).getByText('Paid')).toBeInTheDocument()
   })
 
   it('WHEN you go to the next month on the Calendar THEN it shows that month and asks for it', async () => {
@@ -1208,6 +1507,89 @@ describe('Transactions page', () => {
   function header(name: string) {
     return screen.getByRole('columnheader', { name: new RegExp(`^${name}`) })
   }
+
+  it('WHEN he adds a note from a row’s ⋯ THEN it is saved and shows under the name, and the row doesn’t open', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(2))
+    await userEvent.click(within(bodyRows()[0]).getByRole('button', { name: 'More for Uber' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Add note' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Note' }), 'Paid for Makena on camp')
+    await userEvent.click(screen.getByRole('button', { name: 'Save note' }))
+
+    await waitFor(() => expect(bodies['PUT /api/transactions/t-1/note']).toEqual({ note: 'Paid for Makena on camp' }))
+    await waitFor(() => expect(bodyRows()[0]).toHaveTextContent('Paid for Makena on camp'))
+    expect(screen.queryByRole('dialog', { name: /Uber 063015/ })).not.toBeInTheDocument()
+  })
+
+  it('WHEN a row has a note THEN its ⋯ opens it to edit, Remove note clears it, and the details show it', async () => {
+    transactions = [{ ...uber, note: 'Sent money to mommy' }, ...transactions.slice(1)]
+    details = [{ ...uberDetail, note: 'Sent money to mommy' }]
+    fakeApi()
+    openAt('/transactions?t=t-1')
+
+    expect(within(await screen.findByRole('dialog', { name: /Uber/ })).getByText('Sent money to mommy')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(within(bodyRows()[0]).getByRole('button', { name: 'More for Uber' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit note' }))
+    expect(await screen.findByRole('textbox', { name: 'Note' })).toHaveValue('Sent money to mommy')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove note' }))
+
+    await waitFor(() => expect(bodies['PUT /api/transactions/t-1/note']).toEqual({ note: '' }))
+    await waitFor(() => expect(bodyRows()[0]).not.toHaveTextContent('Sent money to mommy'))
+  })
+
+  it('WHEN he deletes a row from its ⋯ THEN it leaves the list, and Undo brings it back', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(2))
+    await userEvent.click(within(bodyRows()[0]).getByRole('button', { name: 'More for Uber' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+
+    await waitFor(() => expect(bodies['PUT /api/transactions/t-1/deleted']).toEqual({ deleted: true }))
+    await waitFor(() => expect(bodyRows()).toHaveLength(1))
+    expect(bodyRows()[0]).not.toHaveTextContent('Uber')
+    expect(screen.getByRole('status')).toHaveTextContent('Deleted Uber. It’s left out of your totals.')
+    expect(screen.queryByRole('dialog', { name: /Uber 063015/ })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+
+    await waitFor(() => expect(bodies['PUT /api/transactions/t-1/deleted']).toEqual({ deleted: false }))
+    await waitFor(() => expect(bodyRows()).toHaveLength(2))
+  })
+
+  it('WHEN he opens Deleted THEN only deleted rows show, and Restore takes one back out of it', async () => {
+    transactions = [{ ...uber, deleted: true }, ...transactions.slice(1)]
+    details = [{ ...uberDetail, deleted: true }]
+    fakeApi()
+    openAt('/transactions')
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Deleted' }))
+
+    await waitFor(() => expect(calls).toContain('GET /api/transactions?sort=date&dir=desc&deleted=true&page_size=50'))
+    await waitFor(() => expect(bodyRows()[0]).toHaveTextContent('Uber'))
+    expect(screen.getByRole('button', { name: /Deleted only/ })).toBeInTheDocument()
+    await userEvent.click(within(bodyRows()[0]).getByRole('button', { name: 'More for Uber' }))
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore' }))
+
+    await waitFor(() => expect(bodies['PUT /api/transactions/t-1/deleted']).toEqual({ deleted: false }))
+    expect(await screen.findByText('No transactions match these filters.')).toBeInTheDocument()
+  })
+
+  it('WHEN a deleted row’s details open THEN they say it is deleted and left out of the totals', async () => {
+    transactions = [{ ...uber, deleted: true }, ...transactions.slice(1)]
+    details = [{ ...uberDetail, deleted: true }]
+    fakeApi()
+    openAt('/transactions?t=t-1')
+
+    const sheet = await screen.findByRole('dialog', { name: /Uber/ })
+    expect(await within(sheet).findByText('Deleted')).toBeInTheDocument()
+    expect(within(sheet).getByText('Left out of your totals. Restore it from the ⋯ in Deleted.')).toBeInTheDocument()
+  })
 
   it('WHEN it opens THEN it asks for the newest first and shows each date, description, account and amount, and how many there are', async () => {
     fakeApi()
@@ -1468,21 +1850,43 @@ describe('Transactions page', () => {
     expect(screen.queryByRole('group', { name: 'Income' })).not.toBeInTheDocument()
   })
 
-  it('WHEN you choose money out, settled only, and hide moves between your accounts THEN all three are asked for', async () => {
+  it('WHEN you choose settled only and hide moves between your accounts THEN both are asked for', async () => {
     fakeApi()
     openAt('/transactions')
     await waitFor(() => expect(bodyRows()).toHaveLength(2))
 
     await userEvent.click(screen.getByRole('button', { name: 'Type' }))
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Money out' }))
-    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Settled' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Settled' }))
     await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide moves between my accounts' }))
 
-    await waitFor(() =>
-      expect(calls).toContain('GET /api/transactions?sort=date&dir=desc&direction=out&pending=false&transfers=hide&page_size=50'),
-    )
-    expect(screen.getByRole('menuitemradio', { name: 'Money out' })).toHaveAttribute('aria-checked', 'true')
+    await waitFor(() => expect(calls).toContain('GET /api/transactions?sort=date&dir=desc&pending=false&transfers=hide&page_size=50'))
+    expect(screen.queryByRole('menuitemradio', { name: 'Money out' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitemcheckbox', { name: 'Hide moves between my accounts' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it.each([
+    ['Income', 'direction=in&transfers=hide', '?direction=in&transfers=hide'],
+    ['Expenses', 'direction=out&transfers=hide', '?direction=out&transfers=hide'],
+  ])('WHEN he picks the %s tab THEN only that money is asked for, less moves between his own accounts', async (tab, asked, address) => {
+    fakeApi()
+    openAt('/transactions')
+    const tabs = await screen.findByRole('tablist', { name: 'Income and expenses' })
+    expect(within(tabs).getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true')
+
+    await userEvent.click(within(tabs).getByRole('tab', { name: tab }))
+
+    await waitFor(() => expect(calls).toContain(`GET /api/transactions?sort=date&dir=desc&${asked}&page_size=50`))
+    expect(window.location.search).toBe(address)
+    expect(within(tabs).getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('WHEN he goes back to the All tab THEN money both ways shows again, transfers included', async () => {
+    fakeApi()
+    openAt('/transactions?direction=in&transfers=hide&q=tea')
+
+    await userEvent.click(within(await screen.findByRole('tablist', { name: 'Income and expenses' })).getByRole('tab', { name: 'All' }))
+
+    await waitFor(() => expect(window.location.search).toBe('?q=tea'))
   })
 
   it('WHEN you tag last month THEN it asks for that month, and the address keeps it', async () => {
@@ -1511,7 +1915,8 @@ describe('Transactions page', () => {
       ),
     )
     expect(await chips().findByText('Restaurants')).toBeInTheDocument()
-    expect(chips().getByText('Money in')).toBeInTheDocument()
+    expect(chips().queryByText('Money in')).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Income' })).toHaveAttribute('aria-selected', 'true')
     const tags = screen.getByRole('group', { name: 'Months' })
     expect(within(tags).getByRole('button', { name: monthTag(thisMonth, localDay()) })).toHaveAttribute('aria-pressed', 'true')
     expect(within(tags).getByRole('button', { name: monthTag(lastMonth, localDay()) })).toHaveAttribute('aria-pressed', 'true')
@@ -1529,10 +1934,10 @@ describe('Transactions page', () => {
 
   it('WHEN you remove a chip THEN that filter goes and the others stay', async () => {
     fakeApi()
-    openAt('/transactions?category=c-restaurants&direction=in')
+    openAt('/transactions?category=c-restaurants&pending=true')
     await screen.findByRole('list', { name: 'Active filters' })
 
-    await userEvent.click(chips().getByRole('button', { name: 'Remove Money in' }))
+    await userEvent.click(chips().getByRole('button', { name: 'Remove Pending' }))
 
     await waitFor(() => expect(window.location.search).toBe('?category=c-restaurants'))
   })
@@ -1988,7 +2393,7 @@ describe('What he spent, by category', () => {
     return screen.findByRole('dialog', { name: 'Taxis and ride shares' })
   }
 
-  it('WHEN Categories opens THEN this month is tagged and each type lists its categories biggest first, with amount and count', async () => {
+  it('WHEN Categories opens THEN this month is tagged and each type lists its categories biggest first, with amount and count, empty ones last at $0', async () => {
     fakeApi()
     openAt('/categories')
 
@@ -2003,6 +2408,7 @@ describe('What he spent, by category', () => {
     expect(rowsIn('Expenses')).toEqual([
       ['Restaurants', '2', '$20.00'],
       ['Taxis and ride shares', '1', '$5.40'],
+      ['Coffee', '0', '$0.00'],
     ])
     expect(rowsIn('Income')).toEqual([['Paycheck', '1', '$2,500.00']])
     expect(screen.getByRole('heading', { level: 2, name: 'Expenses' }).closest('section')).toHaveTextContent('$25.40')
@@ -2070,7 +2476,20 @@ describe('What he spent, by category', () => {
     ])
   })
 
-  it('WHEN the sheet opens THEN its rows are a small table of his settled rows in the tagged months', async () => {
+  it('WHEN he clicks Go to transaction on a sheet row THEN Transactions opens with that row’s full details', async () => {
+    transactions = [uber]
+    fakeApi()
+    openAt('/categories')
+
+    const sheet = await openTaxis()
+    await userEvent.click(await within(sheet).findByRole('link', { name: 'Go to transaction Uber' }))
+
+    expect(await screen.findByRole('dialog', { name: /Uber/ })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/transactions')
+    expect(screen.queryByRole('dialog', { name: 'Taxis and ride shares' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN the sheet opens THEN its rows are a small table of his settled rows in the tagged months, each with its account', async () => {
     transactions = [uber]
     fakeApi()
     openAt('/categories')
@@ -2086,7 +2505,8 @@ describe('What he spent, by category', () => {
         .getAllByRole('row')
         .slice(1)
         .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent)),
-    ).toEqual([['Nov 30', 'Uber', '-$5.40']])
+    ).toEqual([['Nov 30', 'Uber', 'Plaid Checking ••0000', '-$5.40', '']])
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Date', 'Name', 'Account', 'Amount', 'Open'])
     expect(within(sheet).getByRole('link', { name: 'See all in Transactions' })).toHaveAttribute(
       'href',
       `/transactions?category=c-taxis&pending=false&month=${thisMonth}`,
@@ -2143,13 +2563,13 @@ describe('What he spent, by category', () => {
     expect(await within(sheet).findByText('The figures didn’t load. Try again in a moment.')).toBeInTheDocument()
   })
 
-  it('WHEN nothing is filed in the tagged months THEN it says so', async () => {
+  it('WHEN nothing is filed in the tagged months THEN it says so and still lists his categories at $0', async () => {
     totals = nothingSpent
     fakeApi()
     openAt('/categories')
 
     expect(await screen.findByText('Nothing filed in these months.')).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Expenses' })).not.toBeInTheDocument()
+    expect(rowsIn('Expenses')).toContainEqual(['Coffee', '0', '$0.00'])
   })
 })
 
@@ -2461,5 +2881,221 @@ describe('Rules file rows for him', () => {
     await waitFor(() =>
       expect(bodies['PATCH /api/category-rules/r-1']).toEqual({ field: 'description', match: 'contains', value: 'uber 06', category_id: 'c-coffee' }),
     )
+  })
+})
+
+const eatingOut = { id: 'c-eating', name: 'Eating out', type: 'expense' as const, color: '#ea7a1a', icon: 'utensils' }
+const transport = { id: 'c-transport', name: 'Transport', type: 'expense' as const, color: '#7c6cf0', icon: 'car' }
+const groceries = { id: 'c-groceries', name: 'Groceries', type: 'expense' as const, color: '#16a34a', icon: 'cart' }
+const paycheck = { id: 'c-paycheck', name: 'Paycheck', type: 'income' as const, color: '#1f8f63', icon: 'banknote' }
+
+const decemberBudget: Budget = {
+  month: thisMonth,
+  budgeted: [
+    { category: paycheck, amount: '4800.00', actual: '2400.00', left: '2400.00', standing: 'short' },
+    { category: eatingOut, amount: '300.00', actual: '186.10', left: '113.90', standing: 'ahead' },
+    { category: transport, amount: '250.00', actual: '261.40', left: '-11.40', standing: 'over' },
+  ],
+  not_budgeted: [{ category: groceries, actual: '148.20', suggested: '149.00' }],
+  totals: {
+    expense: { budgeted: '550.00', actual: '447.50', left: '102.50' },
+    income: { budgeted: '4800.00', actual: '2400.00', left: '2400.00' },
+  },
+}
+
+describe('Budget', () => {
+  beforeEach(() => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+  })
+
+  const lineOf = (name: string) => screen.getByRole('listitem', { name })
+  const unfold = async () => userEvent.click(await screen.findByRole('button', { name: /without a budget/ }))
+
+  it('WHEN Budget is clicked under Planning THEN it asks for this month and shows each budget, the rest and the totals', async () => {
+    fakeApi()
+    openAt('/')
+
+    await userEvent.click(await screen.findByRole('link', { name: 'Budget' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Budget' })).toBeInTheDocument()
+    await waitFor(() => expect(calls).toContain(`GET /api/budget?month=${thisMonth}&today=${localDay()}`))
+    expect(await screen.findByRole('listitem', { name: 'Eating out' })).toHaveTextContent('$186.10 of $300.00')
+    expect(lineOf('Eating out')).toHaveTextContent('$113.90 left')
+    expect(lineOf('Transport')).toHaveTextContent('$11.40 over')
+    expect(lineOf('Paycheck')).toHaveTextContent('$2,400.00 of $4,800.00')
+    expect(lineOf('Paycheck')).toHaveTextContent('$2,400.00 to come')
+    const totals = screen.getByRole('region', { name: 'This month' })
+    expect(totals).toHaveTextContent('Left to spend$102.50')
+    expect(totals).toHaveTextContent('Spent $447.50 of $550.00')
+    expect(totals).toHaveTextContent('Received$2,400.00 of $4,800.00')
+    await unfold()
+    const notBudgeted = screen.getByRole('region', { name: 'Not budgeted' })
+    expect(within(notBudgeted).getByRole('listitem', { name: 'Groceries' })).toHaveTextContent('$148.20')
+  })
+
+  it('WHEN he sets a budget on Groceries THEN it saves and Groceries moves into Expenses', async () => {
+    fakeApi()
+    openAt('/budget')
+
+    await unfold()
+    await userEvent.click(await screen.findByRole('button', { name: 'Set budget for Groceries' }))
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Budget for Groceries' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Budget for Groceries' }), '400')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(bodies['PUT /api/categories/c-groceries/budget']).toEqual({ amount: '400.00' }))
+    const expenses = await screen.findByRole('region', { name: 'Expenses' })
+    expect(await within(expenses).findByRole('listitem', { name: 'Groceries' })).toHaveTextContent('$148.20 of $400.00')
+  })
+
+  it('WHEN he changes Eating out to 275.5 and later clears it THEN each is saved, and cleared it goes to Not budgeted', async () => {
+    fakeApi()
+    openAt('/budget')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change budget for Eating out' }))
+    const box = screen.getByRole('textbox', { name: 'Budget for Eating out' })
+    expect(box).toHaveValue('300.00')
+    await userEvent.clear(box)
+    await userEvent.type(box, '275.5')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies['PUT /api/categories/c-eating/budget']).toEqual({ amount: '275.50' }))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change budget for Eating out' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Clear budget' }))
+    await unfold()
+    await waitFor(() => expect(bodies['PUT /api/categories/c-eating/budget']).toEqual({ amount: null }))
+    expect(await within(screen.getByRole('region', { name: 'Not budgeted' })).findByRole('listitem', { name: 'Eating out' })).toBeInTheDocument()
+  })
+
+  it.each(['0', '-5', 'abc', '12.345'])('WHEN he types %s THEN it says what an amount looks like and saves nothing', async (typed) => {
+    fakeApi()
+    openAt('/budget')
+
+    await unfold()
+    await userEvent.click(await screen.findByRole('button', { name: 'Set budget for Groceries' }))
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Budget for Groceries' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Budget for Groceries' }), typed)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Type an amount above $0, like 300 or 300.50.')
+    expect(Object.keys(bodies).filter((call) => call.startsWith('PUT'))).toEqual([])
+  })
+
+  it('WHEN the save fails THEN it says so and the box stays open', async () => {
+    budgetFails = true
+    fakeApi()
+    openAt('/budget')
+
+    await unfold()
+    await userEvent.click(await screen.findByRole('button', { name: 'Set budget for Groceries' }))
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Budget for Groceries' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Budget for Groceries' }), '400')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save that. Try again.')
+    expect(screen.getByRole('textbox', { name: 'Budget for Groceries' })).toHaveValue('400')
+  })
+
+  it('WHEN Escape is pressed in the box THEN it closes and nothing is saved', async () => {
+    fakeApi()
+    openAt('/budget')
+
+    await unfold()
+    await userEvent.click(await screen.findByRole('button', { name: 'Set budget for Groceries' }))
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Budget for Groceries' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Budget for Groceries' }), '400{Escape}')
+
+    expect(screen.queryByRole('textbox', { name: 'Budget for Groceries' })).not.toBeInTheDocument()
+    expect(Object.keys(bodies).filter((call) => call.startsWith('PUT'))).toEqual([])
+  })
+
+  it('WHEN Eating out is spent faster than the month goes THEN its bar is amber and it says so; Transport over is red', async () => {
+    fakeApi()
+    openAt('/budget')
+
+    const bar = (name: string) => within(lineOf(name)).getByRole('meter')
+    expect(await screen.findByRole('listitem', { name: 'Eating out' })).toHaveTextContent('$113.90 left · on pace to go over')
+    expect(bar('Eating out')).toHaveAttribute('data-standing', 'ahead')
+    expect(bar('Transport')).toHaveAttribute('data-standing', 'over')
+    expect(bar('Transport')).toHaveAttribute('aria-valuenow', '261.4')
+    expect(bar('Paycheck')).toHaveAttribute('data-standing', 'short')
+  })
+
+  it('WHEN Paycheck has all come in THEN its bar is green and it reads All in', async () => {
+    budget.budgeted[0] = { ...budget.budgeted[0], actual: '4800.00', left: '0.00', standing: 'reached' }
+    fakeApi()
+    openAt('/budget')
+
+    expect(await screen.findByRole('listitem', { name: 'Paycheck' })).toHaveTextContent('All in')
+    expect(within(lineOf('Paycheck')).getByRole('meter')).toHaveAttribute('data-standing', 'reached')
+  })
+
+  it('WHEN he opens Set budget on Groceries THEN the box holds its suggestion, $149', async () => {
+    fakeApi()
+    openAt('/budget')
+
+    await unfold()
+    await userEvent.click(await screen.findByRole('button', { name: 'Set budget for Groceries' }))
+
+    expect(screen.getByRole('textbox', { name: 'Budget for Groceries' })).toHaveValue('149')
+  })
+
+  it('WHEN a category has nothing to go on THEN Set budget opens blank', async () => {
+    budget.not_budgeted[0] = { ...budget.not_budgeted[0], suggested: null }
+    fakeApi()
+    openAt('/budget')
+
+    await unfold()
+    await userEvent.click(await screen.findByRole('button', { name: 'Set budget for Groceries' }))
+
+    expect(screen.getByRole('textbox', { name: 'Budget for Groceries' })).toHaveValue('')
+  })
+
+  it('WHEN he taps last month’s tag THEN it reads that month and says so in the address; the tags run from November to this month', async () => {
+    fakeApi()
+    openAt('/budget')
+
+    const tags = await screen.findByRole('radiogroup', { name: 'Month' })
+    const months = within(tags).getAllByRole('radio')
+    expect(months.at(-1)).toHaveTextContent(monthTag('2026-11', localDay()))
+    expect(months[0]).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(within(tags).getByRole('radio', { name: monthTag(lastMonth, localDay()) }))
+
+    await waitFor(() => expect(calls).toContain(`GET /api/budget?month=${lastMonth}&today=${localDay()}`))
+    expect(window.location.search).toBe(`?month=${lastMonth}`)
+    expect(await screen.findByRole('region', { name: formatMonthTitle(lastMonth) })).toBeInTheDocument()
+    await userEvent.click(within(tags).getByRole('radio', { name: monthTag(thisMonth, localDay()) }))
+    expect(window.location.search).toBe('')
+  })
+
+  it('WHEN Budget opens on ?month= THEN it reads that month, and a month after this one or a bad one reads this month', async () => {
+    fakeApi()
+    openAt(`/budget?month=${lastMonth}`)
+    await waitFor(() => expect(calls).toContain(`GET /api/budget?month=${lastMonth}&today=${localDay()}`))
+    cleanup()
+
+    for (const asked of [addMonths(thisMonth, 1), 'soon']) {
+      calls = []
+      openAt(`/budget?month=${asked}`)
+      await waitFor(() => expect(calls).toContain(`GET /api/budget?month=${thisMonth}&today=${localDay()}`))
+      cleanup()
+    }
+  })
+
+  it('WHEN nothing has a budget yet THEN it says how to start', async () => {
+    budget = { ...decemberBudget, budgeted: [], totals: { expense: { budgeted: '0.00', actual: '0.00', left: '0.00' }, income: { budgeted: '0.00', actual: '0.00', left: '0.00' } } }
+    fakeApi()
+    openAt('/budget')
+
+    expect(await screen.findByText('No budgets yet. Set one on a category below.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'This month' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN the budget does not load THEN it says so', async () => {
+    budgetLoadFails = true
+    fakeApi()
+    openAt('/budget')
+
+    expect(await screen.findByText('The budget didn’t load. Try again in a moment.')).toBeInTheDocument()
   })
 })

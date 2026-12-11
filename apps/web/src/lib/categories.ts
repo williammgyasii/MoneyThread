@@ -6,6 +6,7 @@ import {
   Building2,
   BadgeDollarSign,
   Car,
+  Church,
   Circle,
   Clapperboard,
   CreditCard,
@@ -22,6 +23,7 @@ import {
   Stethoscope,
   Utensils,
   Wrench,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
 import { asWords } from './words'
@@ -75,6 +77,8 @@ const ICONS: Record<string, LucideIcon> = {
   building: Building2,
   receipt: Receipt,
   landmark: Landmark,
+  zap: Zap,
+  church: Church,
   circle: Circle,
 }
 

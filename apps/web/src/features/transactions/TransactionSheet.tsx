@@ -16,6 +16,7 @@ import type { FiledCategory } from '@/features/categories/schemas'
 import { categoryColor } from './category'
 import type { Transaction, TransactionDetail } from './schemas'
 import { transferLabel } from './transfer'
+import { accountLabel } from '@/lib/accounts'
 
 type Props = {
   openId: string | null
@@ -88,7 +89,9 @@ function SheetBody({ id, row, onOpen, bankLinks, onPick }: BodyProps) {
           ) : (
             <span className={`${transferBadge} ml-0`}>Settled</span>
           )}
+          {shown.deleted && <span className={`${pendingBadge} ml-0`}>Deleted</span>}
         </div>
+        {shown.deleted && <p className={muted}>Left out of your totals. Restore it from the ⋯ in Deleted.</p>}
         {shown.pending && <p className={muted}>Not in the balance until it settles.</p>}
         {shown.counterpart && (
           <div role="group" aria-label="Transfer" className="flex items-center justify-between gap-3 rounded-xl bg-raised/60 px-3 py-2.5">
@@ -111,7 +114,7 @@ function plaidWords({ plaid_category, plaid_category_detailed }: TransactionDeta
 
 function Details({ detail, bankLinks, onPick }: { detail: TransactionDetail } & Pick<Props, 'bankLinks' | 'onPick'>) {
   const currency = detail.iso_currency_code
-  const account = detail.account.mask ? `${detail.account.name} ••${detail.account.mask}` : detail.account.name
+  const account = accountLabel(detail.account)
   const checkedAt = bankLinks.find((bank) => bank.id === detail.bank.id)?.plaid_checked_at
   const authorized = detail.authorized_datetime
     ? formatDateTime(detail.authorized_datetime)
@@ -121,6 +124,12 @@ function Details({ detail, bankLinks, onPick }: { detail: TransactionDetail } & 
 
   return (
     <div className="divide-y divide-line">
+      {detail.note && (
+        <section aria-label="Your note" className="p-6">
+          <h3 className={`${eyebrow} mb-2`}>Your note</h3>
+          <p className="text-sm whitespace-pre-wrap break-words">{detail.note}</p>
+        </section>
+      )}
       {detail.balance_after !== null && detail.balance_before !== null && (
         <dl role="group" aria-label="Balance" className="grid grid-cols-2 gap-3 p-6">
           <Tile label="Before" value={formatBalance(detail.balance_before, currency)} />

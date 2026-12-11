@@ -1,5 +1,6 @@
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Column,
     Date,
     DateTime,
@@ -11,6 +12,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -137,6 +139,26 @@ recurring_streams = Table(
     Index(None, "account_id"),
 )
 
+# By Plaid's stream id: a sync deletes and re-adds the streams, and the answer has to outlive that.
+recurring_answers = Table(
+    "recurring_answers",
+    metadata,
+    Column("user_id", UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("plaid_stream_id", Text, primary_key=True),
+    Column("recurring", Boolean, nullable=False),
+    # Not recurring because he stopped it, as against never recurring.
+    Column("cancelled", Boolean, nullable=False, server_default=false()),
+    _timestamp("answered_at"),
+)
+
+# The payments Plaid counted in a stream, by Plaid's transaction id; replaced with the streams at each sync.
+recurring_stream_transactions = Table(
+    "recurring_stream_transactions",
+    metadata,
+    Column("stream_id", UUID(as_uuid=True), ForeignKey("recurring_streams.id", ondelete="CASCADE"), primary_key=True),
+    Column("plaid_transaction_id", Text, primary_key=True),
+)
+
 # One balance per account per day (UTC), the day's last sync winning: the history a net worth chart is drawn from.
 balance_snapshots = Table(
     "balance_snapshots",
@@ -174,6 +196,8 @@ transactions = Table(
     Column("location", JSONB(none_as_null=True)),
     Column("payment_meta", JSONB(none_as_null=True)),
     Column("counterparties", JSONB(none_as_null=True)),
+    # On a posted row, Plaid's id for the pending row it replaces.
+    Column("pending_transaction_id", Text),
     # When MoneyThread first stored the row; null for rows stored before 2026-12-05. Never updated.
     Column("first_seen_at", DateTime(timezone=True), server_default=func.now()),
     # The reader's category for the row, and who chose it: 'you', a 'rule', or 'plaid' (its code, mapped). Null until
@@ -182,6 +206,11 @@ transactions = Table(
     Column("category_set_by", Text),
     # Every rule that matched, when more than one did.
     Column("rule_clash", ARRAY(UUID(as_uuid=True))),
+    # His own words about the row; the sync never writes it, and it moves with him when a pending row posts.
+    Column("note", Text, CheckConstraint("char_length(note) <= 500", name="ck_transactions_note_length")),
+    # When he deleted the row: hidden, and in no total, though balances still count it. The sync never writes it, and
+    # it moves with him when a pending row posts. Null: not deleted.
+    Column("deleted_at", DateTime(timezone=True)),
     # When Plaid last changed the row; an unchanged re-send leaves it.
     _timestamp("updated_at"),
     Index(None, "account_id", "date"),
@@ -200,6 +229,8 @@ categories = Table(
     Column("icon", Text, nullable=False),
     Column("position", Integer, nullable=False),
     Column("archived_at", DateTime(timezone=True)),
+    # The same amount every month; none means not budgeted.
+    Column("monthly_budget", MONEY, CheckConstraint("monthly_budget > 0", name="ck_categories_monthly_budget")),
     _timestamp("created_at"),
     UniqueConstraint("user_id", "name"),
 )

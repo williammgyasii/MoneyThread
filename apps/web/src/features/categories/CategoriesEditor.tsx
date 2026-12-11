@@ -60,13 +60,13 @@ function TypeSection({ type, listed, showArchived, tell, clear }: SectionProps) 
   const position = (neighbour: Category) => listed.indexOf(neighbour)
 
   return (
-    <section aria-labelledby={headingId} className="grid gap-2">
+    <section aria-labelledby={headingId} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
       <h2 id={headingId} className="text-base font-semibold">
         {TYPE_LABELS[type]}
       </h2>
-      <div className={cn(panel, 'grid gap-0.5 p-2')}>
+      <div className={cn(panel, 'grid grid-cols-[minmax(0,1fr)] gap-0.5 p-2')}>
         {shown.map((category, i) => (
-          <div key={category.id} className={cn('flex items-center gap-1', category.archived && 'opacity-60')}>
+          <div key={category.id} className={cn('flex min-w-0 items-center gap-1', category.archived && 'opacity-60')}>
             <span aria-hidden className="ml-1 size-2.5 shrink-0 rounded-full" style={{ backgroundColor: category.color }} />
             <NameField
               label={`Rename ${category.name}`}

@@ -1,5 +1,6 @@
 import { baseApi } from '@/lib/baseApi'
-import { ledgerSchema, type Ledger } from './schemas'
+import { accountHistoriesSchema, ledgerSchema, type Ledger } from './schemas'
+import type { z } from 'zod'
 
 export const accountsApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -8,7 +9,12 @@ export const accountsApi = baseApi.injectEndpoints({
       responseSchema: ledgerSchema,
       providesTags: ['Ledger'],
     }),
+    getAccountHistories: build.query<z.infer<typeof accountHistoriesSchema>, { since: string; today: string }>({
+      query: ({ since, today }) => ({ url: '/accounts/history', params: { since, today } }),
+      responseSchema: accountHistoriesSchema,
+      providesTags: ['Ledger'],
+    }),
   }),
 })
 
-export const { useGetLedgerQuery } = accountsApi
+export const { useGetLedgerQuery, useGetAccountHistoriesQuery } = accountsApi

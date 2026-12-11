@@ -203,7 +203,7 @@ def main() -> None:
             return next(b["last_synced_at"] for b in bank_links if b["id"] == bank_link_id)
 
         before = last_synced()
-        scheduled = api.get("/cdn-cgi/handler/scheduled", params={"cron": "0 */6 * * *"})
+        scheduled = api.get("/cdn-cgi/handler/scheduled", params={"cron": "0 11 * * *"})
         check("WHEN the 6-hourly schedule fires THEN the Worker runs it", scheduled.status_code == 200, scheduled.text[:80])
         after = last_synced()
         check("  AND the bank's last sync moves forward", after > before, f"{before} -> {after}")

@@ -22,7 +22,9 @@ import type { ColumnChoice } from './columnChoice'
 import { isNew } from './isNew'
 import { rowTime } from './rowTime'
 import type { Transaction, TransactionSort, TransactionsView } from './schemas'
+import { RowMenu } from './RowMenu'
 import { transferLabel } from './transfer'
+import { accountLabel } from '@/lib/accounts'
 
 const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature })
 const column = createColumnHelper<typeof features, Transaction>()
@@ -134,6 +136,11 @@ function Description({ transaction, isNew }: { transaction: Transaction; isNew: 
           {isNew && <span className={`${newBadge} hidden md:inline`}>New</span>}
           {transaction.pending && <span className={`${pendingBadge} hidden md:inline`}>Pending</span>}
         </span>
+        {transaction.note && (
+          <span className="truncate text-xs italic text-ink-muted" title={transaction.note}>
+            {transaction.note}
+          </span>
+        )}
         {/* On a phone the tags move under the name, so a short name isn't squeezed to one letter. */}
         {transfer ? (
           <span className="truncate text-xs text-ink-muted">
@@ -154,7 +161,7 @@ function Description({ transaction, isNew }: { transaction: Transaction; isNew: 
 }
 
 function AccountCell({ transaction: { account, bank } }: { transaction: Transaction }) {
-  const label = account.mask ? `${account.name} ••${account.mask}` : account.name
+  const label = accountLabel(account)
   return (
     <span className="flex min-w-0 items-center gap-2" title={`${bank.name} · ${label}`}>
       <Logo src={bank.logo_url} name={bank.name} color={bank.primary_color} tone="solid" className="size-5 text-[10px]" />
@@ -174,11 +181,12 @@ type Props = {
   onSort: (order: Pick<TransactionsView, 'sort' | 'dir'>) => void
   onOpen: (id: string) => void
   onPick: OnPick
+  onDelete: (transaction: Transaction, deleted: boolean) => void
   columns: ColumnChoice
 }
 
 /** The rows the server already sorted; a header click asks the server for the other order. */
-export function TransactionsTable({ transactions, view, onSort, onOpen, onPick, columns: shown }: Props) {
+export function TransactionsTable({ transactions, view, onSort, onOpen, onPick, onDelete, columns: shown }: Props) {
   const columns = useMemo(() => columnsFor(onPick), [onPick])
   const sorting: SortingState = [{ id: view.sort, desc: view.dir === 'desc' }]
 
@@ -204,6 +212,9 @@ export function TransactionsTable({ transactions, view, onSort, onOpen, onPick, 
       <TableHeader>
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id} className="border-line hover:bg-transparent">
+            <TableHead className="w-8 px-1">
+              <span className="sr-only">More</span>
+            </TableHead>
             {group.headers.filter((header) => header.column.getIsVisible()).map((header) => {
               const sorted = header.column.getIsSorted()
               return (
@@ -233,6 +244,9 @@ export function TransactionsTable({ transactions, view, onSort, onOpen, onPick, 
       <TableBody>
         {table.getRowModel().rows.map((row) => (
           <TableRow key={row.id} className="cursor-pointer border-line hover:bg-raised/60" onClick={() => onOpen(row.id)}>
+            <TableCell className="w-8 px-1 py-2.5">
+              <RowMenu transaction={row.original} onDelete={onDelete} />
+            </TableCell>
             {row.getVisibleCells().map((cell) => (
               <TableCell
                 key={cell.id}

@@ -8,6 +8,10 @@ export type TransactionFilters = {
   months: string[]
   // Moves between the reader's own accounts, which count the same money twice.
   hideTransfers: boolean
+  // Only the payments Plaid counted in this recurring stream.
+  stream: string | null
+  // Only the rows he deleted, instead of only the ones he didn't.
+  deleted: boolean
 }
 
 export const NO_FILTERS: TransactionFilters = {
@@ -17,6 +21,8 @@ export const NO_FILTERS: TransactionFilters = {
   pending: null,
   months: [],
   hideTransfers: false,
+  stream: null,
+  deleted: false,
 }
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
@@ -31,6 +37,8 @@ export function filterEntries(filters: TransactionFilters): [string, string][] {
   if (filters.pending !== null) entries.push(['pending', String(filters.pending)])
   entries.push(...filters.months.map((month): [string, string] => ['month', month]))
   if (filters.hideTransfers) entries.push(['transfers', 'hide'])
+  if (filters.stream) entries.push(['stream', filters.stream])
+  if (filters.deleted) entries.push(['deleted', 'true'])
   return entries
 }
 
@@ -45,6 +53,8 @@ export function readFilters(params: URLSearchParams): TransactionFilters {
     pending: pending === 'true' ? true : pending === 'false' ? false : null,
     months: params.getAll('month').filter((month) => MONTH.test(month)),
     hideTransfers: params.get('transfers') === 'hide',
+    stream: params.get('stream') || null,
+    deleted: params.get('deleted') === 'true',
   }
 }
 

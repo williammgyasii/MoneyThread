@@ -85,7 +85,62 @@ const pickingApi = transactionsApi.injectEndpoints({
   }),
 })
 
+const notesApi = transactionsApi.injectEndpoints({
+  endpoints: (build) => ({
+    // Empty takes the note off.
+    saveNote: build.mutation<Transaction, { id: string; note: string }>({
+      query: ({ id, note }) => ({ url: `/transactions/${id}/note`, method: 'PUT', body: { note } }),
+      responseSchema: transactionSchema,
+      // Every cached page shows the note at once, and goes back if the save fails.
+      async onQueryStarted({ id, note }, { dispatch, getState, queryFulfilled }) {
+        const patches = transactionsApi.util.selectCachedArgsForQuery(getState(), 'getTransactions').map((view) =>
+          dispatch(
+            transactionsApi.util.updateQueryData('getTransactions', view, (draft) => {
+              for (const row of draft.pages.flatMap((page) => page.transactions)) {
+                if (row.id === id) row.note = note.trim() || null
+              }
+            }),
+          ),
+        )
+        await queryFulfilled.catch(() => patches.forEach((patch) => patch.undo()))
+      },
+      invalidatesTags: (saved) => (saved ? ['Transactions'] : []),
+    }),
+  }),
+})
+
 export const { usePickCategoryMutation } = pickingApi
+export const { useSaveNoteMutation } = notesApi
+
+const deletingApi = transactionsApi.injectEndpoints({
+  endpoints: (build) => ({
+    // false restores it.
+    setDeleted: build.mutation<Transaction, { id: string; deleted: boolean }>({
+      query: ({ id, deleted }) => ({ url: `/transactions/${id}/deleted`, method: 'PUT', body: { deleted } }),
+      responseSchema: transactionSchema,
+      // The row leaves the list it was in at once (deleting from the list, restoring from Deleted), and comes back
+      // if the save fails.
+      async onQueryStarted({ id }, { dispatch, getState, queryFulfilled }) {
+        const patches = transactionsApi.util.selectCachedArgsForQuery(getState(), 'getTransactions').map((view) =>
+          dispatch(
+            transactionsApi.util.updateQueryData('getTransactions', view, (draft) => {
+              for (const page of draft.pages) {
+                const before = page.transactions.length
+                page.transactions = page.transactions.filter((row) => row.id !== id)
+                page.total -= before - page.transactions.length
+              }
+            }),
+          ),
+        )
+        await queryFulfilled.catch(() => patches.forEach((patch) => patch.undo()))
+      },
+      // Every total on every page counts it or stops counting it.
+      invalidatesTags: (saved) => (saved ? ['Transactions', 'Insights', 'Dashboard', 'Rules'] : []),
+    }),
+  }),
+})
+
+export const { useSetDeletedMutation } = deletingApi
 
 export const {
   useGetTransactionsInfiniteQuery,

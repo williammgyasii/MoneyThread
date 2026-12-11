@@ -63,6 +63,7 @@ class Category:
     icon: str
     position: int
     archived_at: dt.datetime | None
+    monthly_budget: Decimal | None = None
 
 
 @dataclass(frozen=True)

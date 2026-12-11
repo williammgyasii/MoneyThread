@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import Connection, Table, delete, exists, func, or_, select, update
@@ -22,6 +23,7 @@ CATEGORY_COLUMNS = (
     categories.c.icon,
     categories.c.position,
     categories.c.archived_at,
+    categories.c.monthly_budget,
 )
 
 
@@ -158,6 +160,10 @@ def put_category_at(connection: Connection, user_id: UUID, category_id: UUID, po
     kind = select(categories.c.type).where(categories.c.id == category_id).scalar_subquery()
     siblings = select(categories.c.id).where(categories.c.user_id == user_id, categories.c.type == kind)
     _put_at(connection, categories, siblings.order_by(categories.c.position, categories.c.name), category_id, position)
+
+
+def set_monthly_budget(connection: Connection, category_id: UUID, amount: Decimal | None) -> None:
+    connection.execute(update(categories).where(categories.c.id == category_id).values(monthly_budget=amount))
 
 
 def category_in_use(connection: Connection, category_id: UUID) -> bool:

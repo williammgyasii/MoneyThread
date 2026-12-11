@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 
 // Runs on the local stack's own data (prod-copy). Groups 1–3 and 7 write nothing; groups 4–6 change rows, add a
 // category and a rule, on the wide screen only, and put everything back in afterAll.
@@ -333,11 +333,48 @@ test.describe('Group 6: rules file rows for him (the root acceptance)', () => {
 const SHORT_LIST = {
   Income: ['Paycheck', 'Other income'],
   Expenses: [
-    'Rent and utilities', 'Groceries', 'Eating out', 'Transport', 'Shopping', 'Bills and subscriptions', 'Health',
-    'Entertainment', 'Travel', 'Family and gifts', 'Fees', 'Debt payments', 'Other',
+    'Rent', 'Utilities', 'Groceries', 'Eating out', 'Transport', 'Shopping', 'Bills and subscriptions', 'Health',
+    'Entertainment', 'Travel', 'Family and gifts', 'Church', 'Tithe', 'Fees', 'Debt payments', 'Other',
   ],
   Transfers: ['Between my accounts', 'Credit card payments'],
 }
+
+test.describe('Fit: the category sheets on a phone', () => {
+  // What the phone shows, against where the open sheet ends: a sheet sliding in from past the edge can widen the page.
+  const fits = (sheet: Locator) =>
+    sheet.evaluate((dialog) => ({
+      shown: Math.round(window.visualViewport!.width),
+      page: document.documentElement.clientWidth,
+      right: Math.round(dialog.getBoundingClientRect().right),
+    }))
+
+  test('WHEN Edit categories opens on a phone THEN it ends at the screen edge and every row fits inside it', async ({ page }, info) => {
+    test.skip(info.project.name !== 'phone', 'the narrow screen')
+    await page.goto('/categories')
+    const editor = await openEditor(page)
+    await expect(editor.getByRole('region', { name: 'Expenses' })).toBeVisible()
+    await page.waitForTimeout(600)
+
+    const fit = await fits(editor)
+    expect(fit.page).toBe(fit.shown)
+    expect(fit.right).toBe(fit.shown)
+    const archive = await editor.getByRole('button', { name: 'Archive Groceries' }).boundingBox()
+    expect(archive!.x + archive!.width).toBeLessThanOrEqual(fit.shown)
+    await page.screenshot({ path: `e2e/results/own-categories-editor-fit-${info.project.name}.png`, scale: 'css' })
+  })
+
+  test('WHEN a category’s sheet opens on a phone THEN it ends at the screen edge', async ({ page }, info) => {
+    test.skip(info.project.name !== 'phone', 'the narrow screen')
+    await page.goto('/categories')
+    await page.getByRole('region', { name: 'Expenses' }).getByRole('button').first().click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.waitForTimeout(600)
+
+    const fit = await fits(page.getByRole('dialog'))
+    expect(fit.page).toBe(fit.shown)
+    expect(fit.right).toBe(fit.shown)
+  })
+})
 
 test.describe('Group 7: a short list, two layers', () => {
   test('WHEN the category picker opens THEN it offers the short list under Income, Expenses and Transfers, nothing more', async ({ page }, info) => {
@@ -348,7 +385,7 @@ test.describe('Group 7: a short list, two layers', () => {
     for (const [type, names] of Object.entries(SHORT_LIST)) {
       await expect(list.getByRole('group', { name: type }).getByRole('option')).toHaveText(names)
     }
-    await expect(list.getByRole('option')).toHaveCount(17)
+    await expect(list.getByRole('option')).toHaveCount(20)
     await page.screenshot({ path: `e2e/results/own-categories-short-list-${info.project.name}.png` })
   })
 

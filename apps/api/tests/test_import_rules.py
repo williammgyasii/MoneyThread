@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).parents[1] / "src" / "moneythread"
-AREAS = ["accounts", "banks", "categories", "health", "home", "planning", "transactions"]
+AREAS = ["accounts", "banks", "budgets", "categories", "health", "home", "planning", "transactions"]
 
 # Each place one area reads or writes another's tables, and why. Adding a line is a design decision.
 CROSS_AREA_STORES = {
     ("accounts.ledger", "banks.bank_links_store"): "the accounts page lists each bank with its accounts",
+    ("budgets.budgeting", "categories.categories_store"): "a budget is an amount on the reader's category",
+    ("budgets.budgeting", "transactions.transactions_store"): "a month's budget reads the same totals as the Categories page",
     ("banks.syncing", "home.snapshots_store"): "a sync keeps today's balances for the net worth history",
     ("banks.syncing", "planning.liabilities_store"): "a sync writes the bank's bills",
     ("banks.syncing", "planning.recurring_store"): "a sync writes the bank's recurring payments",
@@ -20,8 +22,9 @@ CROSS_AREA_STORES = {
     ("categories.summary", "transactions.transactions_store"): "a category, opened, adds up its rows by month and merchant",
     ("categories.totals", "transactions.transactions_store"): "the Categories page adds up the rows filed in each category",
     ("home.spending", "transactions.transactions_store"): "Home's spending card adds up the same totals as the Categories page",
+    ("home.totals_store", "transactions.transactions_store"): "Home's money in and out leave out the same own transfers and deleted rows as Transactions",
+    ("planning.recurring_store", "transactions.transactions_store"): "a payment he deleted doesn't mark a recurring chip paid",
     ("home.calendar", "planning.liabilities_store"): "the calendar shows when bills are due",
-    ("home.calendar", "planning.recurring_store"): "the calendar shows when recurring payments land",
     ("home.dashboard", "accounts.accounts_store"): "net worth adds up the accounts' balances",
     ("home.net_worth_history", "accounts.accounts_store"): "the history walks back from today's balances",
     ("planning.liabilities_store", "banks.sync_store"): "Plaid's account ids are turned into ours",

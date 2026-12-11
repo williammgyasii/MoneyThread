@@ -104,3 +104,23 @@ export function greeting(hour: number): string {
   if (hour >= 12 && hour < 17) return 'Good afternoon'
   return 'Good evening'
 }
+
+// He started keeping his money here in November 2026: budgets and account changes reach back no further.
+export const FIRST_MONTH = '2026-11'
+
+/** Every day of a month, as ISO dates. */
+export function daysIn(month: string): string[] {
+  const [year, monthNumber] = month.split('-').map(Number)
+  const count = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
+  return Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
+}
+
+/** Empty cells before the 1st in a week that starts on Sunday. */
+export function blanksBefore(month: string): number {
+  return new Date(`${month}-01T00:00:00Z`).getUTCDay()
+}
+
+/** Empty cells after the last day, to finish its week. */
+export function blanksAfter(month: string): number {
+  return (7 - ((blanksBefore(month) + daysIn(month).length) % 7)) % 7
+}

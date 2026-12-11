@@ -37,7 +37,7 @@ async def test_when_a_bank_is_synced_then_its_credit_cards_bill_is_saved(databas
     user = await new_user()
     bank, token_cipher, _, card_id = await a_bank_with_a_card(database, user)
 
-    await sync_bank_links(resync(liabilities={"credit": [plaid_credit_card(card_id)]}), token_cipher, database, [bank])
+    await sync_bank_links(resync(liabilities={"credit": [plaid_credit_card(card_id)]}), token_cipher, database, [bank], live_balances=True)
 
     [bill] = await load_liabilities(database, user)
     assert (bill.kind, bill.institution_name) == ("credit", "First Platypus Bank")
@@ -64,7 +64,7 @@ async def test_when_a_loan_has_no_transactions_then_its_account_comes_from_liabi
     student_loan = {"account_id": loan_id, "interest_rate_percentage": 5.25, "minimum_payment_amount": 210.1}
 
     await sync_bank_links(
-        resync(liabilities=Liabilities(accounts=[loan], liabilities={"student": [student_loan]})), token_cipher, database, [bank]
+        resync(liabilities=Liabilities(accounts=[loan], liabilities={"student": [student_loan]})), token_cipher, database, [bank], live_balances=True
     )
 
     saved = next(a for a in (await ledger_of(database, user)).accounts if a.type == "loan")
@@ -77,7 +77,7 @@ async def test_when_live_balances_include_an_account_the_sync_did_not_then_it_is
     bank, token_cipher, account_id, _ = await a_bank_with_a_card(database, user)
     mortgage = plaid_account(f"{account_id}-home", type="loan", subtype="mortgage", current=310_000, available=None)
 
-    await sync_bank_links(resync(balances=[mortgage]), token_cipher, database, [bank])
+    await sync_bank_links(resync(balances=[mortgage]), token_cipher, database, [bank], live_balances=True)
 
     saved = next(a for a in (await ledger_of(database, user)).accounts if a.subtype == "mortgage")
     assert saved.current_balance == Decimal("-310000.00") and saved.balance_as_of is not None
@@ -91,7 +91,7 @@ async def test_when_plaid_refuses_liabilities_then_transactions_still_sync_and_t
         liabilities=NOT_SUPPORTED,
     )
 
-    report = await sync_bank_links(plaid, token_cipher, database, [bank])
+    report = await sync_bank_links(plaid, token_cipher, database, [bank], live_balances=True)
 
     assert report.synced == [bank.id]
     assert report.unavailable == [(bank.id, "liabilities", "PRODUCTS_NOT_SUPPORTED")]
@@ -101,9 +101,9 @@ async def test_when_plaid_refuses_liabilities_then_transactions_still_sync_and_t
 async def test_when_plaid_refuses_liabilities_later_then_the_bill_saved_before_is_kept(database, new_user):
     user = await new_user()
     bank, token_cipher, _, card_id = await a_bank_with_a_card(database, user)
-    await sync_bank_links(resync(liabilities={"credit": [plaid_credit_card(card_id)]}), token_cipher, database, [bank])
+    await sync_bank_links(resync(liabilities={"credit": [plaid_credit_card(card_id)]}), token_cipher, database, [bank], live_balances=True)
 
-    await sync_bank_links(resync(liabilities=NOT_SUPPORTED), token_cipher, database, [bank])
+    await sync_bank_links(resync(liabilities=NOT_SUPPORTED), token_cipher, database, [bank], live_balances=True)
 
     assert [bill.kind for bill in await load_liabilities(database, user)] == ["credit"]
 
@@ -111,9 +111,9 @@ async def test_when_plaid_refuses_liabilities_later_then_the_bill_saved_before_i
 async def test_when_a_card_is_paid_off_and_plaid_drops_it_then_its_bill_goes(database, new_user):
     user = await new_user()
     bank, token_cipher, _, card_id = await a_bank_with_a_card(database, user)
-    await sync_bank_links(resync(liabilities={"credit": [plaid_credit_card(card_id)]}), token_cipher, database, [bank])
+    await sync_bank_links(resync(liabilities={"credit": [plaid_credit_card(card_id)]}), token_cipher, database, [bank], live_balances=True)
 
-    await sync_bank_links(resync(), token_cipher, database, [bank])
+    await sync_bank_links(resync(), token_cipher, database, [bank], live_balances=True)
 
     assert await load_liabilities(database, user) == []
 
@@ -123,7 +123,7 @@ async def test_when_live_balances_come_back_then_they_replace_the_cached_ones_wi
     bank, token_cipher, account_id, card_id = await a_bank_with_a_card(database, user)
     live = [plaid_account(account_id, current=95.5, available=80), plaid_account(card_id, type="credit", current=450, available=None)]
 
-    await sync_bank_links(resync(balances=live), token_cipher, database, [bank])
+    await sync_bank_links(resync(balances=live), token_cipher, database, [bank], live_balances=True)
 
     accounts = {account.type: account for account in (await ledger_of(database, user)).accounts}
     checking, card = accounts["depository"], accounts["credit"]
@@ -136,7 +136,7 @@ async def test_when_plaid_refuses_the_live_balance_then_the_cached_one_stays_wit
     user = await new_user()
     bank, token_cipher, _, _ = await a_bank_with_a_card(database, user)
 
-    report = await sync_bank_links(resync(balances=PlaidError("PRODUCT_NOT_ENABLED", "no")), token_cipher, database, [bank])
+    report = await sync_bank_links(resync(balances=PlaidError("PRODUCT_NOT_ENABLED", "no")), token_cipher, database, [bank], live_balances=True)
 
     assert report.unavailable == [(bank.id, "balance", "PRODUCT_NOT_ENABLED")]
     checking = next(a for a in (await ledger_of(database, user)).accounts if a.type == "depository")
@@ -148,7 +148,7 @@ async def test_when_plaid_says_when_it_last_reached_the_bank_then_the_bank_keeps
     bank, token_cipher, _, _ = await a_bank_with_a_card(database, user)
     checked = dt.datetime(2026, 12, 5, 13, 52, tzinfo=dt.UTC)
 
-    await sync_bank_links(resync(checked_at=checked), token_cipher, database, [bank])
+    await sync_bank_links(resync(checked_at=checked), token_cipher, database, [bank], live_balances=True)
 
     [saved] = (await ledger_of(database, user)).bank_links
     assert saved.plaid_checked_at == checked
@@ -158,10 +158,10 @@ async def test_when_plaid_wont_say_when_it_last_reached_the_bank_then_the_last_k
     user = await new_user()
     bank, token_cipher, _, _ = await a_bank_with_a_card(database, user)
     checked = dt.datetime(2026, 12, 5, 13, 52, tzinfo=dt.UTC)
-    await sync_bank_links(resync(checked_at=checked), token_cipher, database, [bank])
+    await sync_bank_links(resync(checked_at=checked), token_cipher, database, [bank], live_balances=True)
 
-    refused = await sync_bank_links(resync(checked_at=PlaidError("ITEM_NOT_FOUND", "no")), token_cipher, database, [bank])
-    silent = await sync_bank_links(resync(checked_at=None), token_cipher, database, [bank])
+    refused = await sync_bank_links(resync(checked_at=PlaidError("ITEM_NOT_FOUND", "no")), token_cipher, database, [bank], live_balances=True)
+    silent = await sync_bank_links(resync(checked_at=None), token_cipher, database, [bank], live_balances=True)
 
     assert refused.synced == [bank.id] and refused.unavailable == [(bank.id, "item", "ITEM_NOT_FOUND")]
     assert silent.synced == [bank.id] and silent.unavailable == []
@@ -182,7 +182,7 @@ async def test_when_recurring_streams_come_back_then_they_are_listed_with_monthl
         ],
     )
 
-    await sync_bank_links(resync(recurring=streams), token_cipher, database, [bank])
+    await sync_bank_links(resync(recurring=streams), token_cipher, database, [bank], live_balances=True)
 
     recurring = await load_recurring(database, user)
     assert [(s.direction, s.description, s.monthly_amount) for s in recurring.streams] == [
@@ -192,7 +192,7 @@ async def test_when_recurring_streams_come_back_then_they_are_listed_with_monthl
     assert (recurring.monthly_in, recurring.monthly_out) == (Decimal("5416.67"), Decimal("-15.49"))
 
 
-async def test_when_a_stream_is_a_card_payment_then_it_is_listed_as_a_transfer_and_left_out_of_the_totals(database, new_user):
+async def test_when_a_stream_is_a_card_payment_then_it_is_left_out_of_recurring_and_its_totals(database, new_user):
     user = await new_user()
     bank, token_cipher, account_id, _ = await a_bank_with_a_card(database, user)
     card_payment = {"primary": "LOAN_PAYMENTS", "detailed": "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"}
@@ -205,10 +205,10 @@ async def test_when_a_stream_is_a_card_payment_then_it_is_listed_as_a_transfer_a
         ],
     )
 
-    await sync_bank_links(resync(recurring=streams), token_cipher, database, [bank])
+    await sync_bank_links(resync(recurring=streams), token_cipher, database, [bank], live_balances=True)
 
     recurring = await load_recurring(database, user)
-    assert [(s.description, s.is_transfer) for s in recurring.streams] == [("CARD PAYMENT", True), ("NETFLIX.COM", False)]
+    assert [s.description for s in recurring.streams] == ["NETFLIX.COM"]
     assert (recurring.monthly_in, recurring.monthly_out) == (Decimal("0.00"), Decimal("-15.49"))
 
 
@@ -216,9 +216,9 @@ async def test_when_a_stream_is_gone_from_plaid_then_it_is_no_longer_listed(data
     user = await new_user()
     bank, token_cipher, account_id, _ = await a_bank_with_a_card(database, user)
     netflix = RecurringStreams(inflow=[], outflow=[plaid_stream(f"netflix-{account_id}", account_id=account_id)])
-    await sync_bank_links(resync(recurring=netflix), token_cipher, database, [bank])
+    await sync_bank_links(resync(recurring=netflix), token_cipher, database, [bank], live_balances=True)
 
-    await sync_bank_links(resync(), token_cipher, database, [bank])
+    await sync_bank_links(resync(), token_cipher, database, [bank], live_balances=True)
 
     assert (await load_recurring(database, user)).streams == []
 
@@ -228,7 +228,7 @@ async def test_when_someone_else_asks_then_they_see_none_of_my_bills_or_streams(
     bank, token_cipher, account_id, card_id = await a_bank_with_a_card(database, owner)
     streams = RecurringStreams(inflow=[], outflow=[plaid_stream(f"netflix-{account_id}", account_id=account_id)])
     await sync_bank_links(
-        resync(liabilities={"credit": [plaid_credit_card(card_id)]}, recurring=streams), token_cipher, database, [bank]
+        resync(liabilities={"credit": [plaid_credit_card(card_id)]}, recurring=streams), token_cipher, database, [bank], live_balances=True
     )
 
     assert await load_liabilities(database, stranger) == []
@@ -257,7 +257,7 @@ async def test_when_a_bank_is_synced_then_each_accounts_balance_is_kept_for_the_
     bank, token_cipher, account_id, card_id = await a_bank_with_a_card(database, user)
     balances = [plaid_account(account_id, current=250), plaid_account(card_id, type="credit", subtype="credit card", current=90, available=None)]
 
-    await sync_bank_links(resync(balances=balances), token_cipher, database, [bank])
+    await sync_bank_links(resync(balances=balances), token_cipher, database, [bank], live_balances=True)
 
     accounts = {a.type: a.id for a in (await ledger_of(database, user)).accounts}
     today = utc_today()
@@ -271,8 +271,8 @@ async def test_when_a_bank_is_synced_twice_in_a_day_then_the_day_keeps_the_lates
     user = await new_user()
     bank, token_cipher, account_id, _ = await a_bank_with_a_card(database, user)
 
-    await sync_bank_links(resync(balances=[plaid_account(account_id, current=250)]), token_cipher, database, [bank])
-    await sync_bank_links(resync(balances=[plaid_account(account_id, current=300)]), token_cipher, database, [bank])
+    await sync_bank_links(resync(balances=[plaid_account(account_id, current=250)]), token_cipher, database, [bank], live_balances=True)
+    await sync_bank_links(resync(balances=[plaid_account(account_id, current=300)]), token_cipher, database, [bank], live_balances=True)
 
     checking = next(a.id for a in (await ledger_of(database, user)).accounts if a.type == "depository")
     assert [(day, balance) for _, day, balance in await snapshots_of(database, [checking])] == [(utc_today(), Decimal("300.00"))]
@@ -298,6 +298,6 @@ async def test_when_the_readers_history_starts_on_a_day_then_a_sync_keeps_only_r
         plaid_transaction(f"{account_id}-new", account_id=account_id, date="2026-11-23"),
     ]
 
-    await sync_bank_links(FakePlaid(sync_pages=[page(added=sent, cursor="c2")]), token_cipher, database, [bank])
+    await sync_bank_links(FakePlaid(sync_pages=[page(added=sent, cursor="c2")]), token_cipher, database, [bank], live_balances=True)
 
     assert [t.date for t in await transactions_of(database, user)] == [dt.date(2026, 11, 23)]

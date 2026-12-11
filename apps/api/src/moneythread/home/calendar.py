@@ -4,15 +4,16 @@ from collections.abc import Iterator
 import datetime as dt
 from decimal import Decimal
 from itertools import count
+from typing import Literal
+from uuid import UUID
 
 from moneythread.home import totals_store
 from moneythread.home.models import CalendarDay, CalendarItem
-from moneythread.planning import liabilities_store, recurring_store
+from moneythread.planning import liabilities_store
 from moneythread.planning.models import LiabilityView, RecurringStreamView
-from moneythread.planning.recurring import with_policy
+from moneythread.planning.recurring import read_payments, read_streams
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
-from moneythread.transactions.models import OWN_TRANSFERS
 
 DAYS_APART = {"WEEKLY": 7, "BIWEEKLY": 14}
 MONTHS_APART = {"MONTHLY": 1, "ANNUALLY": 12}
@@ -62,20 +63,44 @@ def occurrences(predicted: dt.date | None, frequency: str, month: dt.date) -> li
     return days
 
 
+def _still_due(
+    predicted: dt.date | None, frequency: str, month: dt.date, today: dt.date
+) -> list[tuple[dt.date, Literal["upcoming", "late"]]]:
+    """The stream's due days in `month`: upcoming from today on; a passed one is late only until the next is due."""
+    days = occurrences(predicted, frequency, month)
+    if predicted is None or not days:
+        return []
+    following = [*days[1:], next((day for day in _dates_from(predicted, frequency) if day > days[-1]), None)]
+    return [
+        (day, "upcoming" if day >= today else "late")
+        for day, next_due in zip(days, following)
+        if day >= today or next_due is None or next_due > today
+    ]
+
+
 def calendar_days(
-    streams: list[RecurringStreamView], bills: list[LiabilityView], month: dt.date, spent: dict[dt.date, Decimal]
+    streams: list[RecurringStreamView],
+    bills: list[LiabilityView],
+    month: dt.date,
+    spent: dict[dt.date, Decimal],
+    *,
+    today: dt.date,
+    paid: dict[UUID, list[tuple[dt.date, Decimal, UUID]]] | None = None,
 ) -> list[CalendarDay]:
-    """Each day of `month` with something spent or due, in order; a day's biggest amount first. Bills are money out."""
+    """Each day of `month` with something spent or due, in order; a day's biggest amount first. Bills are money out.
+    A stream shows on the days it was paid, with what was paid, and on the days it is still due."""
     by_day: dict[dt.date, list[CalendarItem]] = defaultdict(list)
     for stream in streams:
-        item = CalendarItem("recurring", stream.merchant_name or stream.description, stream.average_amount, stream.is_transfer)
-        for day in occurrences(stream.predicted_next_date, stream.frequency, month):
-            by_day[day].append(item)
+        name = stream.merchant_name or stream.description
+        for day, amount, transaction_id in (paid or {}).get(stream.id, []):
+            by_day[day].append(CalendarItem("recurring", name, amount, stream.category_id, stream.id, "paid", transaction_id))
+        for day, state in _still_due(stream.predicted_next_date, stream.frequency, month, today):
+            by_day[day].append(CalendarItem("recurring", name, stream.average_amount, stream.category_id, stream.id, state))
     for bill in bills:
         due = bill.next_payment_due_date
         if due is not None and month <= due < _add_months(month, 1):
             amount = None if bill.minimum_payment is None else -bill.minimum_payment
-            by_day[due].append(CalendarItem("bill", bill.account_name, amount, False))
+            by_day[due].append(CalendarItem("bill", bill.account_name, amount))
     return [
         CalendarDay(day, spent.get(day), sorted(by_day.get(day, []), key=lambda item: -abs(item.amount or 0)))
         for day in sorted(by_day.keys() | spent.keys())
@@ -88,10 +113,11 @@ async def load_calendar(database: Database, user: User, month: dt.date, today: d
 
     def read(connection):
         return (
-            recurring_store.list_active_for_user(connection, user.id),
+            read_streams(connection, user.id),
             liabilities_store.list_for_user(connection, user.id),
-            totals_store.daily_spending(connection, user.id, month, last_day, leave_out=OWN_TRANSFERS),
+            totals_store.daily_spending(connection, user.id, month, last_day),
+            read_payments(connection, user.id, month, last_day),
         )
 
-    streams, bills, spent = await database.run(read)
-    return calendar_days(with_policy(streams), bills, month, spent)
+    streams, bills, spent, paid = await database.run(read)
+    return calendar_days(streams, bills, month, spent, today=today, paid=paid)

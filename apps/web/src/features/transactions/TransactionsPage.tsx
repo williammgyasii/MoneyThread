@@ -1,17 +1,18 @@
 import { useCallback, useMemo, useState } from 'react'
-import { ListFilter } from 'lucide-react'
+import { ListFilter, Trash2 } from 'lucide-react'
 import { useShell } from '@/app/layout/useShell'
 import { Skeleton } from '@/components/ui/skeleton'
 import { RuleOffer } from '@/features/categories/RuleOffer'
 import { RulesPanel } from '@/features/categories/RulesPanel'
 import type { FiledCategory } from '@/features/categories/schemas'
-import { menuButton, muted, notice, pageTitle, panel, quietButton } from '@/lib/ui'
-import { useGetTransactionsInfiniteQuery, usePickCategoryMutation } from './api'
+import { menuButton, muted, notice, pageTitle, panel, plainButton, quietButton } from '@/lib/ui'
+import { useGetTransactionsInfiniteQuery, usePickCategoryMutation, useSetDeletedMutation } from './api'
 import { useColumnChoice } from './columnChoice'
 import { ColumnsMenu } from './ColumnsMenu'
 import { FilterBar } from './FilterBar'
 import { hasFilters, NO_FILTERS } from './filters'
 import { LoadMore } from './LoadMore'
+import { MoneyTabs } from './MoneyTabs'
 import type { Transaction } from './schemas'
 import { TransactionSearch } from './TransactionSearch'
 import { TransactionSheet } from './TransactionSheet'
@@ -48,6 +49,15 @@ export function TransactionsPage() {
   const [pickFailed, setPickFailed] = useState<string | null>(null)
   const [offer, setOffer] = useState<{ row: Transaction; category: FiledCategory } | null>(null)
   const [rulesOpen, setRulesOpen] = useState(false)
+  const [setDeleted] = useSetDeletedMutation()
+  const [justDeleted, setJustDeleted] = useState<Transaction | null>(null)
+  const onDelete = useCallback(
+    (transaction: Transaction, deleted: boolean) => {
+      setJustDeleted(deleted ? transaction : null)
+      void setDeleted({ id: transaction.id, deleted })
+    },
+    [setDeleted],
+  )
   const onPick = useCallback(
     (transaction: Transaction, category: FiledCategory | null) => {
       setPickFailed(null)
@@ -79,14 +89,34 @@ export function TransactionsPage() {
             <ListFilter aria-hidden className="size-3.5 text-ink-muted" />
             Rules
           </button>
+          <button
+            type="button"
+            aria-pressed={view.filters.deleted}
+            className={menuButton}
+            onClick={() => changeView({ filters: { ...view.filters, deleted: !view.filters.deleted } })}
+          >
+            <Trash2 aria-hidden className="size-3.5 text-ink-muted" />
+            Deleted
+          </button>
           <ColumnsMenu choice={columns} onShow={showColumn} />
         </div>
       </div>
+      <MoneyTabs filters={view.filters} onChange={(filters) => changeView({ filters })} />
       <FilterBar filters={view.filters} onChange={(filters) => changeView({ filters })} />
       {pickFailed && (
         <p role="alert" className={`${notice} mb-4`}>
           {pickFailed}
         </p>
+      )}
+      {justDeleted && (
+        <div className={`${panel} mb-4 flex items-center justify-between gap-3 py-2.5`}>
+          <p role="status" className={muted}>
+            Deleted {justDeleted.merchant_name ?? justDeleted.name}. It’s left out of your totals.
+          </p>
+          <button type="button" className={plainButton} onClick={() => onDelete(justDeleted, false)}>
+            Undo
+          </button>
+        </div>
       )}
       <RulesPanel open={rulesOpen} onOpenChange={setRulesOpen} />
       {offer && <RuleOffer key={offer.row.id} row={offer.row} category={offer.category} onClose={() => setOffer(null)} />}
@@ -121,6 +151,7 @@ export function TransactionsPage() {
               onSort={(order) => changeView(order)}
               onOpen={openTransaction}
               onPick={onPick}
+              onDelete={onDelete}
               columns={columns}
             />
             <LoadMore

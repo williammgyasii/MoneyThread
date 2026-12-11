@@ -6,7 +6,6 @@ from moneythread.home.models import MonthFlow
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
 from moneythread.platform.months import months_back
-from moneythread.transactions.models import OWN_TRANSFERS
 
 ZERO = Decimal("0.00")
 MONTHS = 6
@@ -20,6 +19,6 @@ def fill_months(months: list[dt.date], totals: dict[dt.date, tuple[Decimal, Deci
 async def load_cash_flow(database: Database, user: User, today: dt.date) -> list[MonthFlow]:
     months = months_back(today, MONTHS)
     totals = await database.run(
-        lambda connection: totals_store.monthly_totals(connection, user.id, months[0], leave_out=OWN_TRANSFERS)
+        lambda connection: totals_store.monthly_totals(connection, user.id, months[0])
     )
     return fill_months(months, totals)

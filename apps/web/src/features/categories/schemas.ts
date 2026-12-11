@@ -67,6 +67,16 @@ export type CategorySummary = z.infer<typeof categorySummarySchema>
 
 export const TYPE_LABELS: Record<CategoryType, string> = { income: 'Income', expense: 'Expenses', transfer: 'Transfers' }
 
+/** The totals with each of his live categories that has no rows in the months added last in its type, at $0. */
+export function withEmptyCategories(totals: CategoryTotals, categories: Categories | undefined): CategoryTotals['types'] {
+  return CATEGORY_TYPES.map((type) => {
+    const filed = totals.types.find((t) => t.type === type) ?? { type, total: '0.00', categories: [] }
+    const seen = new Set(filed.categories.map(({ id }) => id))
+    const live = categories?.types.find((t) => t.type === type)?.categories.filter((c) => !c.archived && !seen.has(c.id)) ?? []
+    return { ...filed, categories: [...filed.categories, ...live.map(({ id }) => ({ id, total: '0.00', count: 0 }))] }
+  })
+}
+
 /** Every category with its type, by id, so a row or a filter can show one it only knows by id. */
 export function categoriesById(categories: Categories | undefined): Map<string, FiledCategory> {
   const found = new Map<string, FiledCategory>()

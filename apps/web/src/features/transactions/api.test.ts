@@ -19,6 +19,8 @@ const uber = {
   },
   category_set_by: 'plaid',
   rule_clash: [],
+  note: null,
+  deleted: false,
   plaid_category: 'TRANSPORTATION',
   plaid_category_detailed: null,
   pending: false,

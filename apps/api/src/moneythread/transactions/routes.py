@@ -29,6 +29,7 @@ from moneythread.transactions.models import (
     TransactionView,
     TransferSide,
 )
+from moneythread.transactions.notes import save_deleted, save_note
 from moneythread.transactions.times import bank_time
 
 router = APIRouter(prefix="/api")
@@ -47,6 +48,8 @@ async def get_transactions(
     pending: bool | None = None,
     month: Months = None,
     transfers: Literal["hide"] | None = None,
+    stream: UUID | None = None,
+    deleted: bool = False,
     user: User = Depends(get_current_user),
     database: Database = Depends(get_database),
 ) -> dict:
@@ -65,6 +68,8 @@ async def get_transactions(
             pending=pending,
             months=first_days(month),
             hide_own_transfers=transfers == "hide",
+            stream_id=stream,
+            deleted=deleted,
         )
         page = await load_transactions_page(database, user, query)
     except ValueError as error:
@@ -86,6 +91,42 @@ async def get_transaction(
 ) -> dict:
     """One of the reader's transactions with everything kept about it; 404 for anyone else's, as if it didn't exist."""
     detail = await load_transaction_detail(database, user, transaction_id)
+    if detail is None:
+        raise HTTPException(404, "no such transaction")
+    return transaction_detail_json(detail)
+
+
+class Note(BaseModel):
+    # Empty, or only spaces, takes the note off.
+    note: str
+
+
+@router.put("/transactions/{transaction_id}/note")
+async def put_transaction_note(
+    transaction_id: UUID, body: Note, user: User = Depends(get_current_user), database: Database = Depends(get_database)
+) -> dict:
+    """His own words about one of his rows; 404 for anyone else's row, 422 past 500 characters."""
+    try:
+        saved = await save_note(database, user, transaction_id, body.note)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    detail = await load_transaction_detail(database, user, transaction_id) if saved else None
+    if detail is None:
+        raise HTTPException(404, "no such transaction")
+    return transaction_detail_json(detail)
+
+
+class Deleted(BaseModel):
+    deleted: bool
+
+
+@router.put("/transactions/{transaction_id}/deleted")
+async def put_transaction_deleted(
+    transaction_id: UUID, body: Deleted, user: User = Depends(get_current_user), database: Database = Depends(get_database)
+) -> dict:
+    """Deletes one of his rows (hidden, in no total) or restores it; 404 for anyone else's row."""
+    saved = await save_deleted(database, user, transaction_id, body.deleted)
+    detail = await load_transaction_detail(database, user, transaction_id) if saved else None
     if detail is None:
         raise HTTPException(404, "no such transaction")
     return transaction_detail_json(detail)
@@ -179,6 +220,8 @@ def transaction_row_json(transaction: TransactionView) -> dict:
         "category": filed_json(transaction.filed) if transaction.filed else None,
         "category_set_by": transaction.category_set_by,
         "rule_clash": [str(rule_id) for rule_id in transaction.rule_clash or ()],
+        "note": transaction.note,
+        "deleted": transaction.deleted,
         "plaid_category": transaction.category,
         "plaid_category_detailed": transaction.category_detailed,
         "pending": transaction.pending,

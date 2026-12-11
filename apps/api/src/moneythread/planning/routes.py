@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 
 from moneythread.deps import get_current_user, get_database
 from moneythread.planning import liabilities, recurring
@@ -23,6 +26,22 @@ async def get_recurring(user: User = Depends(get_current_user), database: Databa
     return recurring_json(await recurring.load_recurring(database, user))
 
 
+class RecurringAnswer(BaseModel):
+    recurring: bool
+    # Not recurring because he stopped it.
+    cancelled: bool = False
+
+
+@router.put("/recurring/{stream_id}/answer", status_code=204)
+async def put_recurring_answer(
+    stream_id: UUID, body: RecurringAnswer, user: User = Depends(get_current_user), database: Database = Depends(get_database)
+) -> Response:
+    """His answer to "is this recurring?": yes keeps it and stops the question, no takes it off every list."""
+    if not await recurring.answer(database, user, stream_id, body.recurring, cancelled=body.cancelled):
+        raise HTTPException(status_code=404, detail="No such recurring stream.")
+    return Response(status_code=204)
+
+
 def liability_json(liability: LiabilityView) -> dict:
     return {
         "account_id": str(liability.account_id),
@@ -42,6 +61,7 @@ def liability_json(liability: LiabilityView) -> dict:
 def recurring_json(recurring: Recurring) -> dict:
     return {
         "streams": [_stream_json(stream) for stream in recurring.streams],
+        "hidden": [_stream_json(stream) for stream in recurring.hidden],
         "monthly_in": money(recurring.monthly_in),
         "monthly_out": money(recurring.monthly_out),
     }
@@ -61,5 +81,7 @@ def _stream_json(stream: RecurringStreamView) -> dict:
         "last_date": stream.last_date.isoformat(),
         "predicted_next_date": stream.predicted_next_date.isoformat() if stream.predicted_next_date else None,
         "category": stream.category,
-        "is_transfer": stream.is_transfer,
+        "ask": stream.ask,
+        "cancelled": stream.cancelled,
+        "category_id": str(stream.category_id) if stream.category_id else None,
     }

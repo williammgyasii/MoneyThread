@@ -143,3 +143,21 @@ def test_when_net_worth_started_at_zero_then_there_is_no_percent():
     points = [NetWorthPoint(D(2026, 12, 1), Decimal("0.00"), False), NetWorthPoint(TODAY, Decimal("50.00"), False)]
 
     assert change_between(points) == (Decimal("50.00"), None)
+
+
+def test_when_each_account_is_asked_for_then_each_gets_its_own_days_and_the_loan_holds_its_kept_balance():
+    from moneythread.home.net_worth_history import account_histories
+
+    card = account("credit", "-1680.00")
+    loan = account("loan", "-3700.00")
+    no_balance = account("depository", None)
+    moved = {card.id: {D(2026, 12, 4): Decimal("120.00")}}
+    kept = {loan.id: {D(2026, 12, 2): Decimal("-3766.00")}}
+
+    histories = account_histories([card, loan, no_balance], moved, kept, D(2026, 12, 2), TODAY)
+
+    by_id = {h.account_id: [(p.date, f"{p.balance:.2f}", p.estimated) for p in h.points] for h in histories}
+    assert by_id == {
+        card.id: [(D(2026, 12, 2), "-1800.00", True), (D(2026, 12, 3), "-1800.00", True), (TODAY, "-1680.00", False)],
+        loan.id: [(D(2026, 12, 2), "-3766.00", False), (D(2026, 12, 3), "-3700.00", True), (TODAY, "-3700.00", False)],
+    }

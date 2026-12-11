@@ -1,6 +1,8 @@
 import pytest
 
+from moneythread.banks import bank_links_store
 from moneythread.banks.plaid_client import PlaidError
+from moneythread.banks.scheduled_sync import sync_every_bank
 from moneythread.banks.syncing import sync_bank_links
 from tests.builders import cipher, ids, ledger_of, link, page, transactions_of
 from tests.plaid_fakes import FakePlaid, plaid_account, plaid_transaction
@@ -27,7 +29,7 @@ async def test_when_the_schedule_runs_then_every_users_banks_are_synced(database
         ]
     )
 
-    report = await sync_bank_links(plaid, token_cipher, database, [first_bank, second_bank])
+    report = await sync_bank_links(plaid, token_cipher, database, [first_bank, second_bank], live_balances=True)
 
     assert report.synced == [first_bank.id, second_bank.id]
     assert report.failed == []
@@ -48,7 +50,7 @@ async def test_when_one_bank_fails_then_the_others_still_sync_and_the_failure_is
         ]
     )
 
-    report = await sync_bank_links(plaid, token_cipher, database, [broken_bank, working_bank])
+    report = await sync_bank_links(plaid, token_cipher, database, [broken_bank, working_bank], live_balances=True)
 
     assert report.synced == [working_bank.id]
     assert report.failed == [(broken_bank.id, "ITEM_LOGIN_REQUIRED")]
@@ -61,6 +63,18 @@ async def test_when_one_bank_fails_then_the_others_still_sync_and_the_failure_is
 async def test_when_no_banks_are_linked_then_plaid_is_never_called(database):
     plaid = FakePlaid()
 
-    report = await sync_bank_links(plaid, cipher(), database, [])
+    report = await sync_bank_links(plaid, cipher(), database, [], live_balances=True)
 
     assert (report.synced, report.failed, plaid.sync_cursors) == ([], [], [])
+
+
+async def test_when_the_schedule_runs_then_it_keeps_plaids_cached_balances_and_asks_no_live_ones(database, new_user, monkeypatch):
+    user = await new_user()
+    token_cipher = cipher()
+    bank, _ = await linked_bank(token_cipher, database, user)
+    monkeypatch.setattr(bank_links_store, "list_all", lambda connection: [bank])
+    plaid = FakePlaid(sync_pages=[page(cursor="c2")])
+
+    await sync_every_bank(plaid, token_cipher, database)
+
+    assert plaid.balance_calls == 0

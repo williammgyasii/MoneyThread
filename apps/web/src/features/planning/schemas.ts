@@ -31,11 +31,18 @@ export const recurringStreamSchema = z.object({
   last_date: z.iso.date(),
   predicted_next_date: z.iso.date().nullable(),
   category: z.string().nullable(),
-  is_transfer: z.boolean(),
+  // Plaid has only just spotted it and he hasn't said whether it's recurring.
+  ask: z.boolean(),
+  // He said it isn't recurring because he stopped it.
+  cancelled: z.boolean(),
+  // His category its rows are filed in.
+  category_id: z.string().nullable(),
 })
 
 export const recurringSchema = z.object({
   streams: z.array(recurringStreamSchema),
+  // The ones he said aren't recurring, so he can bring one back.
+  hidden: z.array(recurringStreamSchema),
   monthly_in: money,
   monthly_out: money,
 })

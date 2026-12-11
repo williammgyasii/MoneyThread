@@ -78,6 +78,7 @@ def to_transaction_record(plaid: dict[str, Any]) -> TransactionRecord:
         location=_filled(plaid.get("location")),
         payment_meta=_filled(plaid.get("payment_meta")),
         counterparties=[kept for party in plaid.get("counterparties") or [] if (kept := _filled(party))] or None,
+        pending_transaction_id=plaid.get("pending_transaction_id"),
     )
 
 
@@ -115,6 +116,7 @@ async def sync_bank_link(
     database: Database,
     link: BankLink,
     *,
+    live_balances: bool,
     wait_for_first_data: bool = False,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> BankSync:
@@ -127,7 +129,7 @@ async def sync_bank_link(
         waits -= 1
         await sleep(FIRST_SYNC_WAIT_SECONDS)
         changes, status = await collect_changes(plaid, access_token, cursor=cursor)
-    details = await fetch_bank_details(plaid, access_token)
+    details = await fetch_bank_details(plaid, access_token, live_balances=live_balances)
     branding = await _branding_if_unknown(plaid, link)
 
     def save(connection) -> None:
@@ -168,8 +170,9 @@ class BankDetails:
     unavailable: dict[str, str]
 
 
-async def fetch_bank_details(plaid: Plaid, access_token: str) -> BankDetails:
-    """Asks for each on its own: a bank with no loans still gets its balances and subscriptions."""
+async def fetch_bank_details(plaid: Plaid, access_token: str, *, live_balances: bool) -> BankDetails:
+    """Asks for each on its own: a bank with no loans still gets its balances and subscriptions.
+    Live balances are charged per call, so only a sync someone asked for wants them; the rest keep Plaid's cached ones."""
     unavailable: dict[str, str] = {}
 
     async def attempt(product: str, call: Callable[[], Awaitable[Any]]) -> Any:
@@ -179,8 +182,11 @@ async def fetch_bank_details(plaid: Plaid, access_token: str) -> BankDetails:
             unavailable[product] = error.code
             return None
 
+    async def no_live_balances() -> list[dict[str, Any]] | None:
+        return None
+
     balances, liabilities, recurring, plaid_checked_at = await asyncio.gather(
-        attempt("balance", lambda: plaid.get_balances(access_token)),
+        attempt("balance", lambda: plaid.get_balances(access_token)) if live_balances else no_live_balances(),
         attempt("liabilities", lambda: plaid.get_liabilities(access_token)),
         attempt("recurring", lambda: plaid.get_recurring_transactions(access_token)),
         attempt("item", lambda: plaid.get_transactions_checked_at(access_token)),
@@ -203,7 +209,7 @@ class SyncReport:
     total: SyncSummary
 
 
-async def sync_bank_links(plaid: Plaid, cipher: Cipher, database: Database, links: list[BankLink]) -> SyncReport:
+async def sync_bank_links(plaid: Plaid, cipher: Cipher, database: Database, links: list[BankLink], *, live_balances: bool) -> SyncReport:
     """Syncs each bank on its own: one bank Plaid refuses doesn't keep the others stale."""
     synced: list[UUID] = []
     failed: list[tuple[UUID, str]] = []
@@ -211,7 +217,7 @@ async def sync_bank_links(plaid: Plaid, cipher: Cipher, database: Database, link
     total = SyncSummary(accounts=0, upserted=0, removed=0)
     for link in links:
         try:
-            bank_sync = await sync_bank_link(plaid, cipher, database, link)
+            bank_sync = await sync_bank_link(plaid, cipher, database, link, live_balances=live_balances)
         except PlaidError as error:
             failed.append((link.id, error.code))
             continue

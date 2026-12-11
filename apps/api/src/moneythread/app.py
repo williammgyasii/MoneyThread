@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from moneythread.accounts import routes as accounts_routes
 from moneythread.banks import routes as banks_routes
+from moneythread.budgets import routes as budgets_routes
 from moneythread.categories import routes as categories_routes
 from moneythread.banks.plaid_client import PlaidError
 from moneythread.health import routes as health_routes
@@ -31,4 +32,5 @@ def create_app() -> FastAPI:
     app.include_router(home_routes.router)
     app.include_router(transactions_routes.router)
     app.include_router(categories_routes.router)
+    app.include_router(budgets_routes.router)
     return app

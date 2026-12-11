@@ -34,12 +34,20 @@ class RecurringStreamView:
     predicted_next_date: dt.date | None
     category: str | None
     category_detailed: str | None
-    # Money moving between your own accounts (a card payment, savings): listed, but not in the totals.
-    is_transfer: bool
+    status: str = "MATURE"
+    # His "is this recurring?" answer; None until he gives one.
+    answer: bool | None = None
+    # He said it isn't recurring because he stopped it.
+    cancelled: bool = False
+    ask: bool = False
+    # His category its rows would be filed in.
+    category_id: UUID | None = None
 
 
 @dataclass(frozen=True)
 class Recurring:
     streams: list[RecurringStreamView]
+    # The ones he said aren't recurring, so he can bring one back.
+    hidden: list[RecurringStreamView]
     monthly_in: Decimal
     monthly_out: Decimal

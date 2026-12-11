@@ -8,7 +8,7 @@ import { shown } from './amounts'
 import { useGetCategoriesQuery, useGetCategoryTotalsQuery } from './api'
 import { CategoriesPanel } from './CategoriesPanel'
 import { CategorySheet } from './CategorySheet'
-import { categoriesById, TYPE_LABELS, type CategoryTotals, type CategoryType, type FiledCategory } from './schemas'
+import { categoriesById, TYPE_LABELS, withEmptyCategories, type CategoryTotals, type CategoryType, type FiledCategory } from './schemas'
 
 // In the address, All is written out so that no months can mean "this month", where the page opens.
 const ALL = 'all'
@@ -76,7 +76,8 @@ export function CategoriesPage() {
   const { data: totals, isError } = useGetCategoryTotalsQuery(months)
   const { data: categories } = useGetCategoriesQuery()
   const named = categoriesById(categories)
-  const filed = SHOWN.flatMap((type) => totals?.types.filter((t) => t.type === type && t.categories.length > 0) ?? [])
+  const listed = totals ? withEmptyCategories(totals, categories) : []
+  const filed = SHOWN.flatMap((type) => listed.filter((t) => t.type === type && t.categories.length > 0))
 
   const openId = params.get('open')
   const shownWith = (change: (next: URLSearchParams) => void) =>
@@ -101,7 +102,7 @@ export function CategoriesPage() {
         <MonthTags selected={months} onChange={tag} />
       </div>
       {isError && <p className={notice}>The totals didn’t load. Try again in a moment.</p>}
-      {totals && filed.length === 0 && <p className={muted}>Nothing filed in these months.</p>}
+      {totals && totals.types.every((t) => t.categories.length === 0) && <p className={muted}>Nothing filed in these months.</p>}
       <div className="grid gap-4">
         {filed.map((typeTotals) => (
           <TypeTable key={typeTotals.type} totals={typeTotals} named={named} onOpen={(id) => shownWith((next) => next.set('open', id))} />

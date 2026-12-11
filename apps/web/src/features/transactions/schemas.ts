@@ -24,6 +24,10 @@ export const transactionSchema = z.object({
   category_set_by: z.enum(['you', 'rule', 'plaid']).nullable(),
   // Every rule that matches, when more than one does: the first filed it.
   rule_clash: z.array(z.string()),
+  // His own words about the row.
+  note: z.string().nullable(),
+  // He deleted it: hidden from the list and left out of every total; balances still count it.
+  deleted: z.boolean(),
   // Plaid's own category words, kept beside his.
   plaid_category: z.string().nullable(),
   plaid_category_detailed: z.string().nullable(),

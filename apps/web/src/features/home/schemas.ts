@@ -34,7 +34,14 @@ export const calendarSchema = z.object({
           name: z.string(),
           // A bill the bank gave no minimum for.
           amount: money.nullable(),
-          is_transfer: z.boolean(),
+          // The category a recurring payment's rows are filed in; null for a bill.
+          category_id: z.string().nullable(),
+          // The recurring stream it comes from; null for a bill.
+          stream_id: z.string().nullable(),
+          // Came in, due today or later, or its day passed with nothing from the bank yet; null for a bill.
+          state: z.enum(['paid', 'upcoming', 'late']).nullable(),
+          // The row that paid it, when it is paid.
+          transaction_id: z.string().nullable(),
         }),
       ),
     }),

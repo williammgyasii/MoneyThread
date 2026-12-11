@@ -71,7 +71,9 @@ async def api(database, new_user, exchange_error, institution):
                     merchant_name=None, predicted_next_date=in_days(30),
                 )
             ],
-            outflow=[plaid_stream(f"netflix-{suffix}", account_id=account_id, amount=15.49, predicted_next_date=in_days(3))],
+            outflow=[
+                plaid_stream(f"netflix-{suffix}", account_id=account_id, amount=15.49, predicted_next_date=in_days(3), transaction_ids=[f"t1-{suffix}"])
+            ],
         ),
     )
     cipher = TokenCipher.from_base64(base64.b64encode(os.urandom(32)).decode())
@@ -224,6 +226,17 @@ async def test_when_balances_were_asked_of_the_bank_live_then_accounts_say_when(
     assert all(account["balance_as_of"] is not None for account in accounts)
 
 
+async def test_when_he_presses_refresh_then_each_bank_is_asked_for_its_live_balance(api):
+    client, plaid = api
+    link_first_platypus(client)
+    before = plaid.balance_calls
+
+    sync_again(client, plaid)
+
+    assert plaid.balance_calls == before + 1
+    assert all(account["balance_as_of"] is not None for account in client.get("/api/ledger").json()["accounts"])
+
+
 async def test_when_bills_are_listed_then_each_has_its_minimum_due_date_and_rate_as_exact_strings(api):
     client, _ = api
     link_first_platypus(client)
@@ -243,12 +256,153 @@ async def test_when_recurring_money_is_listed_then_it_has_each_stream_and_the_mo
     recurring = client.get("/api/recurring").json()
 
     assert [
-        (s["direction"], s["description"], s["average_amount"], s["monthly_amount"], s["is_transfer"]) for s in recurring["streams"]
+        (s["direction"], s["description"], s["average_amount"], s["monthly_amount"], s["ask"]) for s in recurring["streams"]
     ] == [
         ("inflow", "PAYROLL", "2500.00", "5416.67", False),
         ("outflow", "NETFLIX.COM", "-15.49", "-15.49", False),
     ]
+    assert recurring["hidden"] == []
     assert (recurring["monthly_in"], recurring["monthly_out"]) == ("5416.67", "-15.49")
+
+
+def with_a_new_stream(plaid) -> None:
+    """Plaid has just spotted Royal Farms repeating, alongside the proven payroll and Netflix."""
+    known = plaid._recurring
+    spotted = plaid_stream(f"farms-{uuid.uuid4().hex[:8]}", account_id=known.outflow[0]["account_id"], amount=40, description="ROYAL FARMS",
+                           merchant_name="Royal Farms", frequency="WEEKLY", status="EARLY_DETECTION")
+    plaid._recurring = RecurringStreams(inflow=known.inflow, outflow=[*known.outflow, spotted])
+
+
+def sync_again(client: TestClient, plaid) -> None:
+    """A later sync, which replaces every stream row with Plaid's fresh copy."""
+    plaid.queue_sync_page(
+        SyncPage(added=[], modified=[], removed_ids=[], accounts=[], next_cursor="c2", has_more=False, update_status="HISTORICAL_UPDATE_COMPLETE")
+    )
+    assert client.post("/api/bank-links/sync").status_code == 200
+
+
+def stream_named(client: TestClient, name: str) -> dict | None:
+    return next((s for s in client.get("/api/recurring").json()["streams"] if s["merchant_name"] == name), None)
+
+
+async def test_when_plaid_has_only_just_spotted_a_stream_then_it_is_asked_about_and_a_proven_one_is_not(api):
+    client, plaid = api
+    with_a_new_stream(plaid)
+    link_first_platypus(client)
+
+    streams = {s["description"]: s["ask"] for s in client.get("/api/recurring").json()["streams"]}
+
+    assert streams == {"PAYROLL": False, "NETFLIX.COM": False, "ROYAL FARMS": True}
+
+
+async def test_when_he_says_yes_then_it_is_not_asked_again_even_after_the_next_sync(api):
+    client, plaid = api
+    with_a_new_stream(plaid)
+    link_first_platypus(client)
+    farms = stream_named(client, "Royal Farms")
+
+    assert client.put(f"/api/recurring/{farms['id']}/answer", json={"recurring": True}).status_code == 204
+    sync_again(client, plaid)
+
+    again = stream_named(client, "Royal Farms")
+    assert again is not None and again["ask"] is False
+
+
+async def test_when_he_says_no_then_it_leaves_the_list_and_the_monthly_totals(api):
+    client, plaid = api
+    with_a_new_stream(plaid)
+    link_first_platypus(client)
+    farms = stream_named(client, "Royal Farms")
+
+    client.put(f"/api/recurring/{farms['id']}/answer", json={"recurring": False})
+    sync_again(client, plaid)
+
+    recurring = client.get("/api/recurring").json()
+    assert stream_named(client, "Royal Farms") is None
+    assert recurring["monthly_out"] == "-15.49"
+    assert [s["merchant_name"] for s in recurring["hidden"]] == ["Royal Farms"]
+
+
+async def test_when_he_shows_a_hidden_stream_again_then_it_is_back_on_the_list_and_not_asked_about(api):
+    client, plaid = api
+    with_a_new_stream(plaid)
+    link_first_platypus(client)
+    farms = stream_named(client, "Royal Farms")
+    client.put(f"/api/recurring/{farms['id']}/answer", json={"recurring": False})
+
+    client.put(f"/api/recurring/{farms['id']}/answer", json={"recurring": True})
+
+    again = stream_named(client, "Royal Farms")
+    assert again is not None and again["ask"] is False
+    assert client.get("/api/recurring").json()["hidden"] == []
+
+
+async def test_when_he_asks_for_a_streams_payments_then_only_the_rows_plaid_counted_in_it_come_back(api):
+    client, _ = api
+    link_first_platypus(client)
+    netflix = stream_named(client, "Netflix")
+    assert netflix is not None
+
+    rows = client.get("/api/transactions", params={"stream": netflix["id"]}).json()["transactions"]
+
+    assert [row["amount"] for row in rows] == ["-12.50"]
+
+
+async def test_when_a_stream_isnt_his_then_asking_for_its_payments_finds_none(api, new_user):
+    client, _ = api
+    link_first_platypus(client)
+    netflix = stream_named(client, "Netflix")
+    assert netflix is not None
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    assert client.get("/api/transactions", params={"stream": netflix["id"]}).json()["transactions"] == []
+
+
+async def test_when_he_says_netflix_is_cancelled_then_it_is_hidden_as_cancelled_until_he_shows_it_again(api):
+    client, _ = api
+    link_first_platypus(client)
+    netflix = stream_named(client, "Netflix")
+    assert netflix is not None
+
+    client.put(f"/api/recurring/{netflix['id']}/answer", json={"recurring": False, "cancelled": True})
+
+    [hidden] = client.get("/api/recurring").json()["hidden"]
+    assert (hidden["merchant_name"], hidden["cancelled"]) == ("Netflix", True)
+    client.put(f"/api/recurring/{netflix['id']}/answer", json={"recurring": True})
+    shown = stream_named(client, "Netflix")
+    assert shown is not None and shown["cancelled"] is False
+
+
+async def test_when_plaid_calls_a_subscription_a_transfer_and_he_files_it_as_spending_then_it_is_recurring(api):
+    client, plaid = api
+    known = plaid._recurring
+    babypips = plaid_stream(f"pips-{uuid.uuid4().hex[:8]}", account_id=known.outflow[0]["account_id"], amount=9.99, description="BABYPIPS",
+                            merchant_name="Babypips", personal_finance_category={"primary": "TRANSFER_OUT", "detailed": "TRANSFER_OUT_ACCOUNT_TRANSFER"})
+    plaid._recurring = RecurringStreams(inflow=known.inflow, outflow=[*known.outflow, babypips])
+    link_first_platypus(client)
+    assert stream_named(client, "Babypips") is None
+
+    client.post("/api/category-rules", json={"field": "merchant", "match": "is", "value": "babypips", "category_id": category_id(client, "Entertainment")})
+
+    assert stream_named(client, "Babypips") is not None
+
+
+async def test_when_a_stream_is_listed_then_it_is_in_the_category_its_rows_would_be_filed_in_rules_first(api):
+    client, _ = api
+    link_first_platypus(client)
+    assert stream_named(client, "Netflix")["category_id"] == category_id(client, "Entertainment")
+
+    client.post("/api/category-rules", json={"field": "merchant", "match": "is", "value": "netflix", "category_id": category_id(client, "Church")})
+
+    assert stream_named(client, "Netflix")["category_id"] == category_id(client, "Church")
+
+
+async def test_when_the_stream_is_not_his_then_the_answer_is_refused(api):
+    client, _ = api
+    link_first_platypus(client)
+
+    assert client.put(f"/api/recurring/{uuid.uuid4()}/answer", json={"recurring": False}).status_code == 404
 
 
 async def test_when_the_dashboard_is_loaded_then_it_has_net_worth_and_its_buckets(api):
@@ -290,13 +444,17 @@ async def test_when_spending_is_loaded_then_it_has_the_months_total_and_categori
     }
 
 
-async def test_when_the_calendar_is_loaded_then_each_day_has_what_is_due(api):
+async def test_when_the_calendar_is_loaded_then_each_day_has_what_was_spent_and_the_payments_made(api):
     client, _ = api
     link_first_platypus(client)
 
     days = client.get("/api/calendar", params={"month": "2026-11", "today": "2026-12-04"}).json()["days"]
 
-    assert {"date": "2026-11-30", "spent": "-12.50", "items": []} in days
+    [day] = [day for day in days if day["date"] == "2026-11-30"]
+    uber = next(row for row in client.get("/api/transactions").json()["transactions"] if row["amount"] == "-12.50")
+    assert (day["spent"], [(i["name"], i["amount"], i["state"], i["transaction_id"]) for i in day["items"]]) == (
+        "-12.50", [("Netflix", "-12.50", "paid", uber["id"])],
+    )
 
 
 async def test_when_net_worth_history_is_loaded_then_it_has_a_point_a_day_and_the_change(api):
@@ -353,6 +511,8 @@ async def test_when_transactions_are_paged_then_each_page_says_where_it_came_fro
         "plaid_category_detailed": "TRANSPORTATION_TAXIS_AND_RIDE_SHARES",
         "category_set_by": "plaid",
         "rule_clash": [],
+        "note": None,
+        "deleted": False,
         "pending": False,
         "logo_url": None,
         "payment_channel": None,
@@ -507,7 +667,7 @@ async def test_when_nothing_is_linked_then_there_are_no_bills_or_streams(api):
     client, _ = api
 
     assert client.get("/api/liabilities").json() == {"liabilities": []}
-    assert client.get("/api/recurring").json() == {"streams": [], "monthly_in": "0.00", "monthly_out": "0.00"}
+    assert client.get("/api/recurring").json() == {"streams": [], "hidden": [], "monthly_in": "0.00", "monthly_out": "0.00"}
     assert client.get("/api/dashboard").json() == {
         "net_worth": "0.00",
         "cash": "0.00",
@@ -560,7 +720,7 @@ async def test_when_a_new_reader_asks_for_their_categories_then_the_short_list_c
     assert [kind["type"] for kind in answered["types"]] == ["income", "expense", "transfer"]
     assert [c["name"] for c in answered["types"][0]["categories"]] == ["Paycheck", "Other income"]
     assert [c["name"] for c in answered["types"][2]["categories"]] == ["Between my accounts", "Credit card payments"]
-    assert len(answered["types"][1]["categories"]) == 13
+    assert len(answered["types"][1]["categories"]) == 16
     assert set(answered["types"][1]["categories"][0]) == {"id", "name", "color", "icon", "archived"}
 
 
@@ -660,7 +820,7 @@ async def test_when_a_category_is_renamed_recoloured_and_put_first_then_the_list
     changed = client.patch(f"/api/categories/{travel}", json={"name": "Trips", "color": "#123456", "icon": "plane", "position": 0})
 
     assert changed.status_code == 200
-    assert names_of(client, "expense")[:2] == ["Trips", "Rent and utilities"]
+    assert names_of(client, "expense")[:2] == ["Trips", "Rent"]
     assert category_named(client, "Trips")["color"] == "#123456"
 
 
@@ -881,6 +1041,110 @@ async def test_when_totals_are_asked_for_one_month_then_only_its_rows_count(api)
     assert category_id(client, "Groceries") not in [c["id"] for c in expenses["categories"]]
 
 
+def budget_of(client: TestClient, month: str = "2026-12", today: str = "2026-12-10") -> dict:
+    answer = client.get("/api/budget", params={"month": month, "today": today})
+    assert answer.status_code == 200
+    return answer.json()
+
+
+def set_budget(client: TestClient, name: str, amount):
+    return client.put(f"/api/categories/{category_id(client, name)}/budget", json={"amount": amount})
+
+
+async def test_when_eating_out_gets_a_budget_then_the_month_reads_spent_of_it_and_whats_left(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+
+    saved = set_budget(client, "Eating out", "300.00")
+
+    assert saved.status_code == 200
+    budget = budget_of(client)
+    assert budget["month"] == "2026-12"
+    [line] = budget["budgeted"]
+    assert line["category"]["name"] == "Eating out"
+    assert line["category"]["type"] == "expense"
+    assert (line["amount"], line["actual"], line["left"], line["standing"]) == ("300.00", "12.00", "288.00", "on_track")
+    assert budget["totals"]["expense"] == {"budgeted": "300.00", "actual": "12.00", "left": "288.00"}
+
+
+async def test_when_a_category_has_no_budget_then_it_is_listed_with_its_spend(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+
+    not_budgeted = {row["category"]["name"]: (row["actual"], row["suggested"]) for row in budget_of(client)["not_budgeted"]}
+
+    assert not_budgeted["Groceries"] == ("30.00", "30.00")
+    assert not_budgeted["Eating out"] == ("12.00", "12.00")
+    assert not_budgeted["Health"] == ("0.00", None)
+    assert "Between my accounts" not in not_budgeted
+
+
+async def test_when_a_month_after_this_one_is_asked_for_then_it_is_refused(api):
+    client, _ = api
+
+    answer = client.get("/api/budget", params={"month": "2027-01", "today": "2026-12-31"})
+
+    assert answer.status_code == 422
+
+
+async def test_when_a_past_month_is_shown_then_nothing_is_suggested(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+
+    november = budget_of(client, month="2026-11")
+
+    assert {row["category"]["name"]: row["suggested"] for row in november["not_budgeted"]}["Eating out"] is None
+
+
+async def test_when_a_budget_is_cleared_then_the_category_goes_back_to_not_budgeted(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+    set_budget(client, "Eating out", "300.00")
+
+    cleared = set_budget(client, "Eating out", None)
+
+    assert cleared.status_code == 200
+    budget = budget_of(client)
+    assert budget["budgeted"] == []
+    assert "Eating out" in [row["category"]["name"] for row in budget["not_budgeted"]]
+
+
+async def test_when_a_budgeted_category_is_archived_then_it_leaves_the_page_and_comes_back_with_its_amount(api):
+    client, _ = api
+    set_budget(client, "Transport", "250.00")
+    transport = category_id(client, "Transport")
+
+    client.patch(f"/api/categories/{transport}", json={"archived": True})
+    archived = budget_of(client)
+    client.patch(f"/api/categories/{transport}", json={"archived": False})
+
+    assert "Transport" not in [line["category"]["name"] for line in archived["budgeted"] + archived["not_budgeted"]]
+    assert [line["amount"] for line in budget_of(client)["budgeted"]] == ["250.00"]
+
+
+@pytest.mark.parametrize("amount", ["0", "-5", "abc", "1.234"])
+async def test_when_a_budget_is_not_a_positive_amount_of_cents_then_it_is_refused(api, amount):
+    client, _ = api
+
+    assert set_budget(client, "Eating out", amount).status_code == 422
+    assert budget_of(client)["budgeted"] == []
+
+
+async def test_when_a_budget_is_set_on_a_transfer_category_then_it_is_refused(api):
+    client, _ = api
+
+    assert set_budget(client, "Between my accounts", "100.00").status_code == 422
+
+
+async def test_when_the_category_is_another_readers_then_setting_its_budget_is_not_found(api, new_user):
+    client, _ = api
+    transport = category_id(client, "Transport")
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    assert client.put(f"/api/categories/{transport}/budget", json={"amount": "10.00"}).status_code == 404
+
+
 async def test_when_no_month_is_given_then_every_settled_row_counts(api):
     client, plaid = api
     await spent_in_november_and_december(client, plaid)
@@ -1009,8 +1273,8 @@ async def test_when_a_rule_is_another_readers_or_points_somewhere_it_cannot_then
     rule = client.post("/api/category-rules", json={"field": "description", "match": "contains", "value": "uber", "category_id": groceries}).json()["rule"]
     client.patch(f"/api/categories/{groceries}", json={"archived": True})
     archived = client.post("/api/category-rules", json={"field": "description", "match": "is", "value": "x", "category_id": groceries})
-    blank = client.post("/api/category-rules", json={"field": "description", "match": "is", "value": "  ", "category_id": category_id(client, "Rent and utilities")})
-    amount = client.post("/api/category-rules", json={"field": "amount", "match": "is", "value": "5", "category_id": category_id(client, "Rent and utilities")})
+    blank = client.post("/api/category-rules", json={"field": "description", "match": "is", "value": "  ", "category_id": category_id(client, "Rent")})
+    amount = client.post("/api/category-rules", json={"field": "amount", "match": "is", "value": "5", "category_id": category_id(client, "Rent")})
     stranger = await new_user()
     client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
 
@@ -1043,3 +1307,203 @@ async def test_when_a_rule_exists_then_the_next_row_a_sync_brings_arrives_filed_
 
     taptap = rows_by_name(client)["PMNT SENT 12/04 TAPTAP SEND"]
     assert (taptap["category"]["name"], taptap["category_set_by"]) == ("Health", "rule")
+
+
+def sync_page(*, added=(), modified=(), removed_ids=(), cursor: str) -> SyncPage:
+    return SyncPage(
+        added=list(added), modified=list(modified), removed_ids=list(removed_ids), accounts=[], next_cursor=cursor, has_more=False,
+        update_status="HISTORICAL_UPDATE_COMPLETE",
+    )
+
+
+def put_note(client: TestClient, transaction_id: str, note: str):
+    return client.put(f"/api/transactions/{transaction_id}/note", json={"note": note})
+
+
+async def test_when_he_writes_a_note_on_a_row_then_the_list_and_its_details_show_it_trimmed(api):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+
+    saved = put_note(client, uber["id"], "  Paid for Makena on camp \n")
+
+    assert (saved.status_code, saved.json()["note"]) == (200, "Paid for Makena on camp")
+    assert client.get("/api/transactions").json()["transactions"][0]["note"] == "Paid for Makena on camp"
+    assert client.get(f"/api/transactions/{uber['id']}").json()["note"] == "Paid for Makena on camp"
+
+
+async def test_when_he_empties_a_note_then_the_row_has_none(api):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    put_note(client, uber["id"], "Sent money to mommy")
+
+    assert put_note(client, uber["id"], "   ").json()["note"] is None
+
+
+async def test_when_a_note_is_longer_than_500_characters_then_it_is_refused_and_the_old_one_stays(api):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    put_note(client, uber["id"], "Camp")
+
+    assert put_note(client, uber["id"], "x" * 501).status_code == 422
+    assert client.get(f"/api/transactions/{uber['id']}").json()["note"] == "Camp"
+
+
+async def test_when_a_row_is_another_readers_then_writing_a_note_on_it_is_not_found(api, new_user):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    assert put_note(client, uber["id"], "Mine now").status_code == 404
+
+
+async def test_when_he_searches_a_word_from_a_note_then_the_row_is_found(api):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    put_note(client, uber["id"], "Paid for Makena on camp")
+
+    found = client.get("/api/transactions", params={"q": "camp"}).json()["transactions"]
+
+    assert [row["id"] for row in found] == [uber["id"]]
+
+
+async def test_when_plaid_updates_a_row_then_his_note_stays(api):
+    client, plaid = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    put_note(client, uber["id"], "Ride to camp")
+    suffix = plaid._item_id.removeprefix("item-")
+    account_id = f"acct-{suffix}"
+
+    plaid.queue_sync_page(sync_page(modified=[plaid_transaction(f"t1-{suffix}", account_id=account_id, amount=13.0, date="2026-11-30")], cursor="c2"))
+    client.post("/api/bank-links/sync")
+
+    row = client.get(f"/api/transactions/{uber['id']}").json()
+    assert (row["amount"], row["note"]) == ("-13.00", "Ride to camp")
+
+
+async def test_when_a_pending_charge_posts_then_his_note_and_his_picked_category_move_to_the_posted_row(api):
+    client, plaid = api
+    link_first_platypus(client)
+    suffix = plaid._item_id.removeprefix("item-")
+    account_id = f"acct-{suffix}"
+    plaid.queue_sync_page(sync_page(added=[plaid_transaction(f"pend-{suffix}", account_id=account_id, amount=40, date="2026-12-10", name="PAYPAL", pending=True)], cursor="c2"))
+    client.post("/api/bank-links/sync")
+    pending = next(r for r in client.get("/api/transactions").json()["transactions"] if r["name"] == "PAYPAL")
+    put_note(client, pending["id"], "Sent money to mommy")
+    client.patch(f"/api/transactions/{pending['id']}", json={"category_id": category_id(client, "Family and gifts")})
+
+    posted_row = plaid_transaction(f"post-{suffix}", account_id=account_id, amount=40, date="2026-12-11", name="PAYPAL", pending_transaction_id=f"pend-{suffix}")
+    plaid.queue_sync_page(sync_page(added=[posted_row], removed_ids=[f"pend-{suffix}"], cursor="c3"))
+    client.post("/api/bank-links/sync")
+
+    [posted] = [r for r in client.get("/api/transactions").json()["transactions"] if r["name"] == "PAYPAL"]
+    assert (posted["pending"], posted["note"], posted["category"]["name"], posted["category_set_by"]) == (
+        False, "Sent money to mommy", "Family and gifts", "you",
+    )
+
+
+def put_deleted(client: TestClient, transaction_id: str, deleted: bool):
+    return client.put(f"/api/transactions/{transaction_id}/deleted", json={"deleted": deleted})
+
+
+def uber_and_payroll(client: TestClient) -> tuple[dict, dict]:
+    rows = rows_by_name(client)
+    return rows["Uber 063015 SF**POOL**"], rows["Payroll"]
+
+
+async def test_when_he_deletes_a_row_then_it_leaves_the_list_and_shows_only_under_deleted_marked_as_such(api):
+    client, _ = api
+    link_first_platypus(client)
+    uber, payroll = uber_and_payroll(client)
+
+    deleted = put_deleted(client, uber["id"], True)
+
+    assert (deleted.status_code, deleted.json()["deleted"]) == (200, True)
+    page = client.get("/api/transactions").json()
+    assert ([row["id"] for row in page["transactions"]], page["total"]) == ([payroll["id"]], 1)
+    bin_page = client.get("/api/transactions", params={"deleted": "true"}).json()
+    assert ([row["id"] for row in bin_page["transactions"]], bin_page["total"]) == ([uber["id"]], 1)
+    assert client.get(f"/api/transactions/{uber['id']}").json()["deleted"] is True
+
+
+async def test_when_he_deletes_a_row_then_no_total_counts_it_but_the_balances_still_do(api):
+    client, _ = api
+    link_first_platypus(client)
+    uber, payroll = uber_and_payroll(client)
+    transport = category_id(client, "Transport")
+
+    put_deleted(client, uber["id"], True)
+
+    spending = client.get("/api/spending", params={"today": "2026-11-30"}).json()
+    assert (spending["total"], spending["categories"]) == ("0.00", [])
+    november = client.get("/api/cash-flow", params={"today": "2026-12-03"}).json()["months"][4]
+    assert november == {"month": "2026-11", "money_in": "2500.00", "money_out": "0.00"}
+    expenses = totals_of(client.get("/api/categories/totals", params={"month": "2026-11"}).json(), "expense")
+    assert transport not in [c["id"] for c in expenses["categories"]]
+    assert client.get(f"/api/categories/{transport}/summary", params={"month": "2026-11"}).json()["merchants"] == []
+    facets = client.get("/api/transactions/facets").json()["categories"]
+    assert transport not in [c["id"] for c in facets]
+    days = client.get("/api/calendar", params={"month": "2026-11", "today": "2026-12-04"}).json()["days"]
+    assert [day for day in days if day["spent"] is not None or any(i["state"] == "paid" for i in day["items"])] == []
+    assert client.get(f"/api/transactions/{payroll['id']}").json()["balance_after"] == payroll["balance_after"]
+
+
+async def test_when_he_restores_a_deleted_row_then_it_is_back_in_the_list_and_the_totals(api):
+    client, _ = api
+    link_first_platypus(client)
+    uber, _ = uber_and_payroll(client)
+    put_deleted(client, uber["id"], True)
+
+    restored = put_deleted(client, uber["id"], False)
+
+    assert (restored.status_code, restored.json()["deleted"]) == (200, False)
+    assert uber["id"] in [row["id"] for row in client.get("/api/transactions").json()["transactions"]]
+    assert client.get("/api/spending", params={"today": "2026-11-30"}).json()["total"] == "-12.50"
+
+
+async def test_when_a_row_is_another_readers_then_deleting_it_is_not_found(api, new_user):
+    client, _ = api
+    link_first_platypus(client)
+    uber, _ = uber_and_payroll(client)
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    assert put_deleted(client, uber["id"], True).status_code == 404
+
+
+async def test_when_plaid_updates_a_deleted_row_then_it_stays_deleted(api):
+    client, plaid = api
+    link_first_platypus(client)
+    uber, _ = uber_and_payroll(client)
+    put_deleted(client, uber["id"], True)
+    suffix = plaid._item_id.removeprefix("item-")
+
+    plaid.queue_sync_page(sync_page(modified=[plaid_transaction(f"t1-{suffix}", account_id=f"acct-{suffix}", amount=13.0, date="2026-11-30")], cursor="c2"))
+    client.post("/api/bank-links/sync")
+
+    row = client.get(f"/api/transactions/{uber['id']}").json()
+    assert (row["amount"], row["deleted"]) == ("-13.00", True)
+
+
+async def test_when_a_deleted_pending_charge_posts_then_the_posted_row_is_deleted_too(api):
+    client, plaid = api
+    link_first_platypus(client)
+    suffix = plaid._item_id.removeprefix("item-")
+    account_id = f"acct-{suffix}"
+    plaid.queue_sync_page(sync_page(added=[plaid_transaction(f"pend-{suffix}", account_id=account_id, amount=40, date="2026-12-10", name="HOLD", pending=True)], cursor="c2"))
+    client.post("/api/bank-links/sync")
+    put_deleted(client, rows_by_name(client)["HOLD"]["id"], True)
+
+    posted_row = plaid_transaction(f"post-{suffix}", account_id=account_id, amount=40, date="2026-12-11", name="HOLD", pending_transaction_id=f"pend-{suffix}")
+    plaid.queue_sync_page(sync_page(added=[posted_row], removed_ids=[f"pend-{suffix}"], cursor="c3"))
+    client.post("/api/bank-links/sync")
+
+    assert "HOLD" not in rows_by_name(client)
+    [posted] = client.get("/api/transactions", params={"deleted": "true"}).json()["transactions"]
+    assert (posted["name"], posted["pending"]) == ("HOLD", False)

@@ -8,6 +8,8 @@ const every: TransactionFilters = {
   pending: false,
   months: ['2026-12', '2026-11'],
   hideTransfers: true,
+  stream: 'rs-1',
+  deleted: true,
 }
 
 describe('filters in the address and the ask', () => {
@@ -17,7 +19,7 @@ describe('filters in the address and the ask', () => {
 
   it('WHEN every filter is set THEN each is written the way the API takes it', () => {
     expect(new URLSearchParams(filterEntries(every)).toString()).toBe(
-      'account=a-1&account=a-2&category=FOOD_AND_DRINK&direction=out&pending=false&month=2026-12&month=2026-11&transfers=hide',
+      'account=a-1&account=a-2&category=FOOD_AND_DRINK&direction=out&pending=false&month=2026-12&month=2026-11&transfers=hide&stream=rs-1&deleted=true',
     )
   })
 
@@ -26,7 +28,7 @@ describe('filters in the address and the ask', () => {
   })
 
   it('WHEN the address holds values the API would refuse THEN they are left out', () => {
-    const params = new URLSearchParams('direction=sideways&pending=maybe&month=yesterday&month=2026-13&transfers=twice')
+    const params = new URLSearchParams('direction=sideways&pending=maybe&month=yesterday&month=2026-13&transfers=twice&deleted=yes')
 
     expect(readFilters(params)).toEqual(NO_FILTERS)
   })

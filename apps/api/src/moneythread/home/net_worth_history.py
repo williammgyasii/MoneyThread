@@ -7,7 +7,7 @@ from uuid import UUID
 from moneythread.accounts import accounts_store
 from moneythread.accounts.models import AccountView
 from moneythread.home import snapshots_store, totals_store
-from moneythread.home.models import NetWorthHistory, NetWorthPoint
+from moneythread.home.models import AccountHistory, BalancePoint, NetWorthHistory, NetWorthPoint
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
 
@@ -87,6 +87,35 @@ def rebuild_days(
         )
         day += dt.timedelta(days=1)
     return points
+
+
+def account_histories(
+    accounts: list[AccountView],
+    moved: dict[UUID, dict[dt.date, Decimal]],
+    kept: dict[UUID, dict[dt.date, Decimal]],
+    start: dt.date,
+    today: dt.date,
+) -> list[AccountHistory]:
+    """Each account's balance each day from `start` to `today`, the same way net worth is rebuilt."""
+    histories = []
+    for a in accounts:
+        if a.current_balance is None:
+            continue
+        days = _account_days(a.type in WALKABLE, a.current_balance, moved.get(a.id, {}), kept.get(a.id, {}), start, today)
+        histories.append(AccountHistory(a.id, [BalancePoint(day, *days[day]) for day in sorted(days)]))
+    return histories
+
+
+async def load_account_histories(database: Database, user: User, start: dt.date, today: dt.date) -> list[AccountHistory]:
+    def read(connection):
+        return (
+            accounts_store.list_accounts(connection, user.id),
+            totals_store.daily_totals_by_account(connection, user.id, start),
+            snapshots_store.kept_since(connection, user.id, start),
+        )
+
+    accounts, moved, kept = await database.run(read)
+    return account_histories(accounts, moved, kept, start, today)
 
 
 def change_between(points: list[NetWorthPoint]) -> tuple[Decimal, Decimal | None]:

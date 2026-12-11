@@ -103,7 +103,7 @@ async def test_when_the_cached_key_has_expired_then_it_is_fetched_again_and_refu
 
 
 @pytest.mark.neon
-async def test_when_new_data_is_announced_for_a_bank_then_only_that_bank_is_synced(database, new_user):
+async def test_when_new_data_is_announced_for_a_bank_then_only_that_bank_is_synced_without_a_charged_live_balance(database, new_user):
     user, token_cipher = await new_user(), cipher()
     chase_item, chase_account, _ = ids()
     other_item, other_account, _ = ids()
@@ -115,7 +115,7 @@ async def test_when_new_data_is_announced_for_a_bank_then_only_that_bank_is_sync
 
     assert outcome == WebhookOutcome.SYNCED
     assert plaid.sync_cursors == ["c1"]
-    assert plaid.balance_calls == 1
+    assert plaid.balance_calls == 0
     banks = {bank.id: bank for bank in (await ledger_of(database, user)).bank_links}
     before, after = chase.last_synced_at, banks[chase.id].last_synced_at
     assert before is not None and after is not None and after > before

@@ -65,7 +65,7 @@ function splitEstimated(points: NetWorthHistory['points']): WorthDay[] {
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 const dayLabel = (date: string) => shortDay.format(new Date(`${date}T00:00:00Z`))
 
-export function NetWorthChart({ points, height }: { points: NetWorthHistory['points']; height: number }) {
+export function NetWorthChart({ points, height, label = 'Net worth' }: { points: NetWorthHistory['points']; height: number; label?: string }) {
   const animate = !prefersReducedMotion()
   return (
     <ResponsiveContainer width="100%" height={height}>
@@ -81,7 +81,7 @@ export function NetWorthChart({ points, height }: { points: NetWorthHistory['poi
         <Tooltip
           contentStyle={tooltipStyle}
           labelFormatter={(date) => dayLabel(String(date))}
-          formatter={(value, name) => [dollars.format(Number(value)), name === 'estimated' ? 'Estimated' : 'Net worth']}
+          formatter={(value, name) => [dollars.format(Number(value)), name === 'estimated' ? 'Estimated' : label]}
         />
         <Area
           type="monotone"

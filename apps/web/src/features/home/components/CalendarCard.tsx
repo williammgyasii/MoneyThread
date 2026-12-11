@@ -1,25 +1,12 @@
 import { useState } from 'react'
 import { useGetCalendarQuery } from '@/features/home/api'
 import type { CalendarItem } from '@/features/home/schemas'
-import { addMonths, formatDay, formatMonthName, formatMonthTitle } from '@/lib/dates'
+import { addMonths, blanksAfter, blanksBefore, daysIn, formatDay, formatMonthName, formatMonthTitle } from '@/lib/dates'
 import { formatAmount, formatBalance, formatCompact } from '@/lib/money'
-import { billBadge, eyebrow, money, moneyIn, muted, quietButton, row, rowMain, rows, rowTitle, rowTitleWithTag, figure, tile, transferBadge } from '@/lib/ui'
+import { billBadge, eyebrow, money, moneyIn, muted, quietButton, row, rowMain, rows, rowTitle, rowTitleWithTag, figure, tile } from '@/lib/ui'
+import { DUE_STATE } from '@/lib/dueState'
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
-
-function daysIn(month: string): string[] {
-  const [year, monthNumber] = month.split('-').map(Number)
-  const count = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
-  return Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
-}
-
-function blanksBefore(month: string): number {
-  return new Date(`${month}-01T00:00:00Z`).getUTCDay()
-}
-
-function blanksAfter(month: string): number {
-  return (7 - ((blanksBefore(month) + daysIn(month).length) % 7)) % 7
-}
 
 function dotColor(item: CalendarItem): string {
   if (item.kind === 'bill') return 'bg-warn'
@@ -130,7 +117,7 @@ export function CalendarCard({ today, className }: Props) {
                   <span className={rowTitleWithTag}>
                     <span className={rowTitle}>{item.name}</span>
                     {item.kind === 'bill' && <span className={billBadge}>Bill</span>}
-                    {item.is_transfer && <span className={transferBadge}>Transfer</span>}
+                    {item.state && <span className={DUE_STATE[item.state].tag}>{DUE_STATE[item.state].word}</span>}
                   </span>
                 </span>
                 {item.amount === null ? (

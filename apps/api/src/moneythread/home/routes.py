@@ -1,14 +1,14 @@
 import datetime as dt
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from moneythread.deps import get_current_user, get_database
 from moneythread.home.calendar import load_calendar
 from moneythread.home.cash_flow import load_cash_flow
 from moneythread.home.dashboard import load_dashboard
 from moneythread.home.models import CalendarDay, MonthFlow, NetWorth, NetWorthHistory, Spending
-from moneythread.home.net_worth_history import Range, load_net_worth_history
+from moneythread.home.net_worth_history import Range, load_account_histories, load_net_worth_history, range_start
 from moneythread.home.spending import load_spending
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
@@ -71,6 +71,29 @@ async def get_net_worth_history(
     return net_worth_history_json(range, await load_net_worth_history(database, user, range, reader_today(today)))
 
 
+@router.get("/accounts/history")
+async def get_account_histories(
+    since: dt.date,
+    today: dt.date | None = None,
+    user: User = Depends(get_current_user),
+    database: Database = Depends(get_database),
+) -> dict:
+    """Each account's balance each day from `since` to today; days before kept balances are marked estimated."""
+    day = reader_today(today)
+    if not range_start("ALL", day) <= since <= day:
+        raise HTTPException(status_code=422, detail="since must be within the last two years")
+    histories = await load_account_histories(database, user, since, day)
+    return {
+        "accounts": [
+            {
+                "id": str(h.account_id),
+                "points": [{"date": p.date.isoformat(), "balance": money(p.balance), "estimated": p.estimated} for p in h.points],
+            }
+            for h in histories
+        ]
+    }
+
+
 def dashboard_json(worth: NetWorth) -> dict:
     return {
         "net_worth": money(worth.net_worth),
@@ -109,7 +132,15 @@ def calendar_json(month: dt.date, days: list[CalendarDay]) -> dict:
                 "date": day.date.isoformat(),
                 "spent": money(day.spent),
                 "items": [
-                    {"kind": i.kind, "name": i.name, "amount": money(i.amount), "is_transfer": i.is_transfer}
+                    {
+                        "kind": i.kind,
+                        "name": i.name,
+                        "amount": money(i.amount),
+                        "category_id": str(i.category_id) if i.category_id else None,
+                        "state": i.state,
+                        "transaction_id": str(i.transaction_id) if i.transaction_id else None,
+                        "stream_id": str(i.stream_id) if i.stream_id else None,
+                    }
                     for i in day.items
                 ],
             }

@@ -29,7 +29,9 @@ const goodStream = {
   last_date: '2026-11-15',
   predicted_next_date: '2026-12-15',
   category: 'ENTERTAINMENT',
-  is_transfer: false,
+  ask: false,
+  cancelled: false,
+  category_id: null,
 }
 
 function answer(body: unknown) {
@@ -76,14 +78,14 @@ describe('bill and recurring responses are checked before the page sees them', (
   })
 
   it('WHEN recurring money has the agreed shape THEN it is returned as is', async () => {
-    const body = { streams: [goodStream], monthly_in: '0.00', monthly_out: '-15.49' }
+    const body = { streams: [goodStream], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
     answer(body)
 
     expect((await loadRecurring()).data).toEqual(body)
   })
 
   it('WHEN Plaid cannot say how often a stream repeats THEN it has no monthly amount, and that is allowed', async () => {
-    answer({ streams: [{ ...goodStream, frequency: 'UNKNOWN', monthly_amount: null }], monthly_in: '0.00', monthly_out: '0.00' })
+    answer({ streams: [{ ...goodStream, frequency: 'UNKNOWN', monthly_amount: null }], hidden: [], monthly_in: '0.00', monthly_out: '0.00' })
 
     expect((await loadRecurring()).isSuccess).toBe(true)
   })
@@ -91,23 +93,16 @@ describe('bill and recurring responses are checked before the page sees them', (
   it.each([
     ['a total as a number', { monthly_out: -15.49 }],
     ['no totals', { monthly_in: undefined }],
+    ['no hidden list', { hidden: undefined }],
   ])('WHEN recurring money has %s THEN the load fails', async (_label, change) => {
-    answer({ streams: [goodStream], monthly_in: '0.00', monthly_out: '-15.49', ...change })
+    answer({ streams: [goodStream], hidden: [], monthly_in: '0.00', monthly_out: '-15.49', ...change })
 
     expect((await loadRecurring()).isError).toBe(true)
   })
 
-  it.each([
-    ['no transfer mark', { is_transfer: undefined }],
-    ['a transfer mark as text', { is_transfer: 'yes' }],
-  ])('WHEN a stream has %s THEN the load fails', async (_label, change) => {
-    answer({ streams: [{ ...goodStream, ...change }], monthly_in: '0.00', monthly_out: '-15.49' })
-
-    expect((await loadRecurring()).isError).toBe(true)
-  })
 
   it('WHEN a stream goes neither in nor out THEN the load fails', async () => {
-    answer({ streams: [{ ...goodStream, direction: 'sideways' }], monthly_in: '0.00', monthly_out: '0.00' })
+    answer({ streams: [{ ...goodStream, direction: 'sideways' }], hidden: [], monthly_in: '0.00', monthly_out: '0.00' })
 
     expect((await loadRecurring()).isError).toBe(true)
   })

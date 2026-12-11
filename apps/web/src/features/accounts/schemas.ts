@@ -22,5 +22,14 @@ export const ledgerSchema = z.object({
   accounts: z.array(accountSchema),
 })
 
+const accountHistorySchema = z.object({
+  id: z.string(),
+  // Oldest first, ending today; an estimated day was worked out from transactions, not kept.
+  points: z.array(z.object({ date: z.string(), balance: money, estimated: z.boolean() })),
+})
+
+export const accountHistoriesSchema = z.object({ accounts: z.array(accountHistorySchema) })
+
 export type Account = z.infer<typeof accountSchema>
+export type AccountHistory = z.infer<typeof accountHistorySchema>
 export type Ledger = z.infer<typeof ledgerSchema>

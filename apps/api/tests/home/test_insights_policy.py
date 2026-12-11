@@ -1,5 +1,6 @@
 import datetime as dt
 from decimal import Decimal
+import uuid
 from uuid import uuid4
 
 import pytest
@@ -93,14 +94,14 @@ def test_when_plaid_has_no_date_or_the_stream_is_not_due_this_month_then_it_is_n
     assert occurrences(predicted, frequency, DECEMBER) == []
 
 
-def stream(name: str, predicted: dt.date | None, amount: str, *, is_transfer: bool = False) -> RecurringStreamView:
+def stream(name: str, predicted: dt.date | None, amount: str, frequency: str = "MONTHLY") -> RecurringStreamView:
     return RecurringStreamView(
-        id=uuid4(),
+        id=uuid.uuid5(uuid.NAMESPACE_DNS, name),
         account_name="Plaid Checking",
         direction="outflow" if Decimal(amount) < 0 else "inflow",
         description=name.upper(),
         merchant_name=name,
-        frequency="MONTHLY",
+        frequency=frequency,
         average_amount=Decimal(amount),
         monthly_amount=Decimal(amount),
         iso_currency_code="USD",
@@ -108,7 +109,6 @@ def stream(name: str, predicted: dt.date | None, amount: str, *, is_transfer: bo
         predicted_next_date=predicted,
         category=None,
         category_detailed=None,
-        is_transfer=is_transfer,
     )
 
 
@@ -134,15 +134,16 @@ def test_when_streams_and_bills_are_due_then_each_day_lists_them_biggest_first_a
         [bill("Plaid Credit Card", D(2026, 12, 15), "35.00")],
         DECEMBER,
         {},
+        today=D(2026, 12, 1),
     )
 
     assert [(day.date, day.items) for day in days] == [
-        (D(2026, 12, 4), [CalendarItem("recurring", "Payroll", Decimal("2500.00"), False)]),
+        (D(2026, 12, 4), [CalendarItem("recurring", "Payroll", Decimal("2500.00"), stream_id=uuid.uuid5(uuid.NAMESPACE_DNS, "Payroll"), state="upcoming")]),
         (
             D(2026, 12, 15),
             [
-                CalendarItem("bill", "Plaid Credit Card", Decimal("-35.00"), False),
-                CalendarItem("recurring", "Netflix", Decimal("-15.49"), False),
+                CalendarItem("bill", "Plaid Credit Card", Decimal("-35.00")),
+                CalendarItem("recurring", "Netflix", Decimal("-15.49"), stream_id=uuid.uuid5(uuid.NAMESPACE_DNS, "Netflix"), state="upcoming"),
             ],
         ),
     ]
@@ -151,19 +152,13 @@ def test_when_streams_and_bills_are_due_then_each_day_lists_them_biggest_first_a
 def test_when_a_bill_has_no_due_date_or_is_due_another_month_then_it_is_not_on_the_calendar():
     bills = [bill("No date", None, "35.00"), bill("January", D(2027, 1, 4), "35.00")]
 
-    assert calendar_days([], bills, DECEMBER, {}) == []
+    assert calendar_days([], bills, DECEMBER, {}, today=D(2026, 12, 1)) == []
 
 
 def test_when_a_bill_has_no_minimum_then_it_is_on_its_day_without_an_amount():
-    [day] = calendar_days([], [bill("Plaid Credit Card", D(2026, 12, 4), None)], DECEMBER, {})
+    [day] = calendar_days([], [bill("Plaid Credit Card", D(2026, 12, 4), None)], DECEMBER, {}, today=D(2026, 12, 1))
 
-    assert day.items == [CalendarItem("bill", "Plaid Credit Card", None, False)]
-
-
-def test_when_a_card_payment_recurs_then_the_calendar_marks_it_as_a_transfer():
-    [day] = calendar_days([stream("Card payment", D(2026, 12, 9), "-640.50", is_transfer=True)], [], DECEMBER, {})
-
-    assert day.items[0].is_transfer is True
+    assert day.items == [CalendarItem("bill", "Plaid Credit Card", None)]
 
 
 def test_the_transfer_list_is_shared_by_recurring_money_and_transactions():
@@ -174,7 +169,7 @@ def test_the_transfer_list_is_shared_by_recurring_money_and_transactions():
 def test_when_money_was_spent_on_a_day_then_the_calendar_has_that_day_with_what_was_spent():
     spent = {D(2026, 12, 2): Decimal("-80.00"), D(2026, 12, 15): Decimal("-12.00")}
 
-    days = calendar_days([stream("Netflix", D(2026, 12, 15), "-15.49")], [], DECEMBER, spent)
+    days = calendar_days([stream("Netflix", D(2026, 12, 15), "-15.49")], [], DECEMBER, spent, today=D(2026, 12, 1))
 
     assert [(day.date, day.spent, len(day.items)) for day in days] == [
         (D(2026, 12, 2), Decimal("-80.00"), 0),
@@ -183,6 +178,45 @@ def test_when_money_was_spent_on_a_day_then_the_calendar_has_that_day_with_what_
 
 
 def test_when_nothing_was_spent_on_a_day_with_something_due_then_its_spent_is_empty():
-    [day] = calendar_days([stream("Netflix", D(2026, 12, 15), "-15.49")], [], DECEMBER, {})
+    [day] = calendar_days([stream("Netflix", D(2026, 12, 15), "-15.49")], [], DECEMBER, {}, today=D(2026, 12, 1))
 
     assert day.spent is None
+
+
+def states(days) -> list[tuple[dt.date, str | None, Decimal | None]]:
+    return [(day.date, item.state, item.amount) for day in days for item in day.items]
+
+
+def test_when_pay_already_came_this_month_then_it_is_paid_on_the_day_it_landed_and_the_rest_is_upcoming():
+    pay = stream("First Choice", D(2026, 12, 17), "495.00", "WEEKLY")
+    first, second = uuid4(), uuid4()
+    landed = {pay.id: [(D(2026, 12, 3), Decimal("495.00"), first), (D(2026, 12, 10), Decimal("502.10"), second)]}
+
+    days = calendar_days([pay], [], DECEMBER, {}, today=D(2026, 12, 11), paid=landed)
+
+    assert states(days) == [
+        (D(2026, 12, 3), "paid", Decimal("495.00")),
+        (D(2026, 12, 10), "paid", Decimal("502.10")),
+        (D(2026, 12, 17), "upcoming", Decimal("495.00")),
+        (D(2026, 12, 24), "upcoming", Decimal("495.00")),
+        (D(2026, 12, 31), "upcoming", Decimal("495.00")),
+    ]
+    assert [item.transaction_id for day in days for item in day.items] == [first, second, None, None, None]
+
+
+def test_when_pay_is_due_today_and_not_in_yet_then_it_is_still_upcoming():
+    days = calendar_days([stream("First Choice", D(2026, 12, 11), "260.00", "WEEKLY")], [], DECEMBER, {}, today=D(2026, 12, 11))
+
+    assert states(days)[0] == (D(2026, 12, 11), "upcoming", Decimal("260.00"))
+
+
+def test_when_its_day_passed_and_plaid_hasnt_shown_it_then_it_is_late_until_the_next_one_is_due():
+    days = calendar_days([stream("First Choice", D(2026, 12, 4), "260.00", "WEEKLY")], [], DECEMBER, {}, today=D(2026, 12, 12))
+
+    assert states(days)[:2] == [(D(2026, 12, 11), "late", Decimal("260.00")), (D(2026, 12, 18), "upcoming", Decimal("260.00"))]
+
+
+def test_when_a_bill_is_due_then_it_has_no_paid_or_upcoming_mark():
+    [day] = calendar_days([], [bill("Plaid Credit Card", D(2026, 12, 4), "35.00")], DECEMBER, {}, today=D(2026, 12, 10))
+
+    assert day.items[0].state is None

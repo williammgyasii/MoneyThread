@@ -41,7 +41,7 @@ async def test_when_a_bank_is_linked_then_it_is_on_the_current_sync_version_and_
     bank, token_cipher, *_ = await a_linked_bank(database, user)
     plaid = FakePlaid(sync_pages=[page(cursor="c2")])
 
-    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)])
+    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)], live_balances=True)
 
     assert (await reloaded(database, user, bank)).sync_version == SYNC_VERSION
     assert plaid.sync_cursors == ["c1"]
@@ -53,8 +53,8 @@ async def test_when_a_bank_was_synced_by_an_older_version_then_the_next_sync_sta
     await mark_synced_by_an_older_version(database, bank)
     plaid = FakePlaid(sync_pages=[page(cursor="c9"), page(cursor="c10")])
 
-    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)])
-    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)])
+    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)], live_balances=True)
+    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)], live_balances=True)
 
     assert plaid.sync_cursors == [None, "c9"]
     assert (await reloaded(database, user, bank)).sync_version == SYNC_VERSION
@@ -74,7 +74,7 @@ async def test_when_history_is_pulled_again_then_transactions_gain_their_details
     )
     plaid = FakePlaid(sync_pages=[page(added=[detailed], accounts=[plaid_account(account_id)], cursor="c9")])
 
-    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)])
+    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)], live_balances=True)
 
     row = await stored(database, transaction_id)
     assert (row.payment_channel, row.logo_url) == ("in store", "https://plaid-merchant-logos.plaid.com/uber_1060.png")
@@ -86,7 +86,7 @@ async def test_when_a_bank_is_linked_then_its_logo_and_colour_are_kept_and_not_a
     bank, token_cipher, _, _, linking_plaid = await a_linked_bank(database, user, institution=BRANDED)
     plaid = FakePlaid(sync_pages=[page(cursor="c2")], institution=BRANDED)
 
-    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)])
+    await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)], live_balances=True)
 
     branded = await reloaded(database, user, bank)
     assert (branded.has_logo, branded.primary_color) == (True, "#1f8ad1")
@@ -100,7 +100,7 @@ async def test_when_plaid_cannot_say_what_a_bank_looks_like_then_the_sync_still_
     bank, token_cipher, _, _, linking_plaid = await a_linked_bank(database, user, institution=refused)
     plaid = FakePlaid(sync_pages=[page(cursor="c2")], institution=BRANDED)
 
-    report = await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)])
+    report = await sync_bank_links(plaid, token_cipher, database, [await reloaded(database, user, bank)], live_balances=True)
 
     assert report.failed == [] and linking_plaid.institution_calls == ["ins_109508"]
     assert plaid.institution_calls == ["ins_109508"]

@@ -13,7 +13,12 @@ export const planningApi = baseApi.injectEndpoints({
       responseSchema: recurringSchema,
       providesTags: ['Recurring'],
     }),
+    // Yes stops the question; no takes the stream off Recurring and the calendars, cancelled saying he stopped it.
+    answerRecurring: build.mutation<void, { id: string; recurring: boolean; cancelled?: boolean }>({
+      query: ({ id, ...answer }) => ({ url: `/recurring/${id}/answer`, method: 'PUT', body: answer }),
+      invalidatesTags: ['Recurring', 'Insights'],
+    }),
   }),
 })
 
-export const { useGetLiabilitiesQuery, useGetRecurringQuery } = planningApi
+export const { useGetLiabilitiesQuery, useGetRecurringQuery, useAnswerRecurringMutation } = planningApi

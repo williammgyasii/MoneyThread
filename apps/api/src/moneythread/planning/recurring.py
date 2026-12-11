@@ -2,17 +2,23 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
+
+from sqlalchemy import Connection
 
 from moneythread.banks.models import RecurringStreamRecord, StreamDirection
 from moneythread.banks.plaid_client import RecurringStreams
+from moneythread.categories import refiling
+from moneythread.categories.models import RowToFile
 from moneythread.planning import recurring_store
 from moneythread.planning.models import Recurring, RecurringStreamView
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
-from moneythread.transactions.transfers import is_own_transfer
 
 CENTS = Decimal("0.01")
 ZERO = Decimal("0.00")
+# Plaid's word for a stream it has seen fewer than three times.
+EARLY_DETECTION = "EARLY_DETECTION"
 TIMES_A_YEAR = {"WEEKLY": 52, "BIWEEKLY": 26, "SEMI_MONTHLY": 24, "MONTHLY": 12, "ANNUALLY": 1}
 
 def to_recurring_stream_records(streams: RecurringStreams) -> list[RecurringStreamRecord]:
@@ -33,23 +39,59 @@ def monthly_totals(amounts: list[Decimal | None]) -> tuple[Decimal, Decimal]:
     return sum((a for a in known if a > 0), ZERO), sum((a for a in known if a < 0), ZERO)
 
 
-def with_policy(rows: list[RecurringStreamView]) -> list[RecurringStreamView]:
-    """Streams as stored, with what each comes to per month and whether it is a transfer worked out."""
+def with_policy(rows: list[RecurringStreamView], transfer_categories: frozenset[UUID]) -> list[RecurringStreamView]:
+    """His recurring money: filed streams, less those filed as moves between his own accounts and the ones he said
+    aren't recurring, with what each comes to per month and whether to ask him (Plaid has only just spotted it)."""
     return [
         replace(
             row,
             monthly_amount=monthly_amount(row.frequency, row.average_amount),
-            is_transfer=is_own_transfer(row.category_detailed),
+            ask=row.status == EARLY_DETECTION and row.answer is None,
         )
         for row in rows
+        if row.answer is not False and row.category_id not in transfer_categories
     ]
 
 
+def hidden_of(rows: list[RecurringStreamView], transfer_categories: frozenset[UUID]) -> list[RecurringStreamView]:
+    """The streams he said aren't recurring; transfers were never shown, so they aren't hidden either."""
+    return [row for row in rows if row.answer is False and row.category_id not in transfer_categories]
+
+
+async def answer(database: Database, user: User, stream_id: UUID, recurring: bool, *, cancelled: bool = False) -> bool:
+    """False when the stream isn't his. Only a stream that isn't recurring can be cancelled."""
+    return await database.run(
+        lambda connection: recurring_store.save_answer(connection, user.id, stream_id, recurring, cancelled=cancelled and not recurring)
+    )
+
+
+def _filed_streams(connection: Connection, user_id: UUID) -> tuple[list[RecurringStreamView], frozenset[UUID]]:
+    """Every stream in the category its rows would be filed in, and which of his categories are transfers."""
+    streams = recurring_store.list_active_for_user(connection, user_id)
+    rows = [RowToFile(s.id, s.description, s.merchant_name, s.category, s.category_detailed, category_id=None, set_by=None) for s in streams]
+    filed = refiling.category_ids_for(connection, user_id, rows)
+    return [replace(stream, category_id=filed[stream.id]) for stream in streams], refiling.transfer_category_ids(connection, user_id)
+
+
+def read_payments(connection: Connection, user_id: UUID, start: date, end: date) -> dict[UUID, list[tuple[date, Decimal, UUID]]]:
+    """What each of his streams already paid or brought in from `start` to `end`."""
+    return recurring_store.payments_between(connection, user_id, start, end)
+
+
+def read_streams(connection: Connection, user_id: UUID) -> list[RecurringStreamView]:
+    """His streams as every page shows them: with policy, each in the category its rows would be filed in."""
+    streams, transfers = _filed_streams(connection, user_id)
+    return with_policy(streams, transfers)
+
+
 async def load_recurring(database: Database, user: User) -> Recurring:
-    rows = await database.run(lambda connection: recurring_store.list_active_for_user(connection, user.id))
-    streams = with_policy(rows)
-    monthly_in, monthly_out = monthly_totals([stream.monthly_amount for stream in streams if not stream.is_transfer])
-    return Recurring(streams=streams, monthly_in=monthly_in, monthly_out=monthly_out)
+    def read(connection: Connection) -> tuple[list[RecurringStreamView], list[RecurringStreamView]]:
+        streams, transfers = _filed_streams(connection, user.id)
+        return with_policy(streams, transfers), hidden_of(streams, transfers)
+
+    streams, hidden = await database.run(read)
+    monthly_in, monthly_out = monthly_totals([stream.monthly_amount for stream in streams])
+    return Recurring(streams=streams, hidden=hidden, monthly_in=monthly_in, monthly_out=monthly_out)
 
 
 def _to_record(direction: StreamDirection, plaid: dict[str, Any]) -> RecurringStreamRecord:
@@ -73,6 +115,7 @@ def _to_record(direction: StreamDirection, plaid: dict[str, Any]) -> RecurringSt
         status=plaid["status"],
         category=category.get("primary"),
         category_detailed=category.get("detailed"),
+        transaction_ids=tuple(plaid.get("transaction_ids") or ()),
     )
 
 

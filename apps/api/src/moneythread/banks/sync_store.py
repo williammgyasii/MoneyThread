@@ -2,7 +2,7 @@ from dataclasses import asdict, fields
 import datetime as dt
 from uuid import UUID
 
-from sqlalchemy import Connection, and_, delete, func, select, tuple_, update
+from sqlalchemy import Connection, and_, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 
 from moneythread.banks.models import AccountRecord, SyncChanges, TransactionRecord
@@ -44,6 +44,8 @@ def apply_sync(
         connection.execute(
             delete(transactions).where(transactions.c.account_id.in_(account_ids.values()), transactions.c.date < keep_from)
         )
+    if account_ids:
+        _carry_over_from_pending(connection, list(account_ids.values()))
     if changes.removed_ids and account_ids:
         connection.execute(
             delete(transactions).where(
@@ -58,6 +60,28 @@ def apply_sync(
             sync_cursor=changes.next_cursor,
             last_synced_at=func.now(),
             **({} if sync_version is None else {"sync_version": sync_version}),
+        )
+    )
+
+
+def _carry_over_from_pending(connection: Connection, account_ids: list[UUID]) -> None:
+    """A posted row takes his note, his own category and his delete from the pending row it replaces, while that row
+    still exists."""
+    pending = transactions.alias("pending")
+    his_pick = and_(pending.c.category_set_by == "you", transactions.c.category_set_by.is_distinct_from("you"))
+    connection.execute(
+        update(transactions)
+        .where(
+            transactions.c.pending_transaction_id == pending.c.plaid_transaction_id,
+            transactions.c.account_id.in_(account_ids),
+            pending.c.account_id.in_(account_ids),
+            or_(pending.c.note.is_not(None), pending.c.category_set_by == "you", pending.c.deleted_at.is_not(None)),
+        )
+        .values(
+            note=func.coalesce(transactions.c.note, pending.c.note),
+            deleted_at=func.coalesce(transactions.c.deleted_at, pending.c.deleted_at),
+            category_id=case((his_pick, pending.c.category_id), else_=transactions.c.category_id),
+            category_set_by=case((his_pick, "you"), else_=transactions.c.category_set_by),
         )
     )
 

@@ -49,7 +49,15 @@ class CalendarItem:
     name: str
     # None for a bill the bank gave no minimum for.
     amount: Decimal | None
-    is_transfer: bool
+    # The category a recurring payment's rows are filed in; None for a bill.
+    category_id: UUID | None = None
+    # The recurring stream it comes from, so he can say it isn't recurring; None for a bill.
+    stream_id: UUID | None = None
+    # A recurring payment that came in (paid), is due today or later (upcoming), or whose day passed with nothing from
+    # Plaid yet (late); None for a bill.
+    state: Literal["paid", "upcoming", "late"] | None = None
+    # The row that paid it, when it is paid.
+    transaction_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +66,20 @@ class CalendarDay:
     # Settled money out that day, own transfers left out; None for a day still to come or with none.
     spent: Decimal | None
     items: list[CalendarItem]
+
+
+@dataclass(frozen=True)
+class BalancePoint:
+    date: dt.date
+    balance: Decimal
+    # True when the balance that day was worked out rather than kept.
+    estimated: bool
+
+
+@dataclass(frozen=True)
+class AccountHistory:
+    account_id: UUID
+    points: list[BalancePoint]
 
 
 @dataclass(frozen=True)

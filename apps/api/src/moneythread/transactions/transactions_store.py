@@ -4,7 +4,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, Connection, Date, Row, Select, Subquery, and_, bindparam, cast, func, literal_column, or_, select, tuple_, update
 
 from moneythread.categories.models import Filing, RowToFile
-from moneythread.platform.tables import accounts, bank_links, categories, transactions
+from moneythread.platform.tables import accounts, bank_links, categories, recurring_stream_transactions, transactions
 from moneythread.transactions.models import (
     OWN_TRANSFERS,
     CategoryCount,
@@ -110,7 +110,7 @@ def clash_sets(connection: Connection, user_id: UUID) -> list[tuple[UUID, ...]]:
         .distinct()
         .join(accounts, accounts.c.id == transactions.c.account_id)
         .join(bank_links, bank_links.c.id == accounts.c.bank_link_id)
-        .where(bank_links.c.user_id == user_id, transactions.c.rule_clash.is_not(None))
+        .where(bank_links.c.user_id == user_id, transactions.c.rule_clash.is_not(None), not_deleted())
     )
     return [tuple(clash) for clash in connection.execute(statement).scalars()]
 
@@ -151,6 +151,21 @@ def pick_category(connection: Connection, user_id: UUID, transaction_id: UUID, c
         .where(transactions.c.id.in_(theirs.scalar_subquery()))
         .values(category_id=category_id, category_set_by=None if category_id is None else "you", rule_clash=None)
     )
+    return connection.execute(statement).rowcount == 1
+
+
+def save_note(connection: Connection, user_id: UUID, transaction_id: UUID, note: str | None) -> bool:
+    """His note on one of his rows, replacing any earlier one; None takes it off. False when the row isn't his."""
+    theirs = _joined(select(transactions.c.id)).where(bank_links.c.user_id == user_id, transactions.c.id == transaction_id)
+    statement = update(transactions).where(transactions.c.id.in_(theirs.scalar_subquery())).values(note=note)
+    return connection.execute(statement).rowcount == 1
+
+
+def save_deleted(connection: Connection, user_id: UUID, transaction_id: UUID, deleted: bool) -> bool:
+    """Deletes one of his rows, keeping when he first did, or restores it. False when the row isn't his."""
+    theirs = _joined(select(transactions.c.id)).where(bank_links.c.user_id == user_id, transactions.c.id == transaction_id)
+    deleted_at = func.coalesce(transactions.c.deleted_at, func.now()) if deleted else None
+    statement = update(transactions).where(transactions.c.id.in_(theirs.scalar_subquery())).values(deleted_at=deleted_at)
     return connection.execute(statement).rowcount == 1
 
 
@@ -200,6 +215,8 @@ def _view_columns(balances: Subquery) -> list[ColumnElement]:
         categories.c.icon.label("filed_icon"),
         transactions.c.category_set_by,
         transactions.c.rule_clash,
+        transactions.c.note,
+        transactions.c.deleted_at.is_not(None).label("deleted"),
     ]
 
 
@@ -242,6 +259,8 @@ def list_transfer_candidates(connection: Connection, user_id: UUID, within_days:
             out_t.c.amount < 0,
             out_t.c.pending.is_(False),
             into_t.c.pending.is_(False),
+            out_t.c.deleted_at.is_(None),
+            into_t.c.deleted_at.is_(None),
             or_(out_t.c.category_detailed.in_(OWN_TRANSFERS), into_t.c.category_detailed.in_(OWN_TRANSFERS)),
         )
     )
@@ -303,6 +322,7 @@ def _matching(user_id: UUID, query: TransactionQuery) -> list[ColumnElement[bool
             or_(
                 transactions.c.name.icontains(query.search, autoescape=True),
                 transactions.c.merchant_name.icontains(query.search, autoescape=True),
+                transactions.c.note.icontains(query.search, autoescape=True),
             )
         )
     if query.account_ids:
@@ -317,11 +337,25 @@ def _matching(user_id: UUID, query: TransactionQuery) -> list[ColumnElement[bool
         conditions.append(transactions.c.pending.is_(query.pending))
     conditions.extend(_in_months(query.months))
     if query.hide_own_transfers:
-        detailed = transactions.c.category_detailed
-        # A row not filed yet (between a sync and its refile) falls back to Plaid's own-transfer codes.
-        not_plaids_transfer = or_(transactions.c.category_id.is_not(None), detailed.is_(None), detailed.not_in(OWN_TRANSFERS))
-        conditions.append(and_(categories.c.type.is_distinct_from("transfer"), not_plaids_transfer))
+        conditions.append(not_own_transfer())
+    conditions.append(transactions.c.deleted_at.is_not(None) if query.deleted else not_deleted())
+    if query.stream_id is not None:
+        in_stream = select(recurring_stream_transactions.c.plaid_transaction_id).where(recurring_stream_transactions.c.stream_id == query.stream_id)
+        conditions.append(transactions.c.plaid_transaction_id.in_(in_stream))
     return conditions
+
+
+def not_deleted() -> ColumnElement[bool]:
+    """Rows he hasn't deleted: the only ones any list or total counts. Balances count every row, deleted or not."""
+    return transactions.c.deleted_at.is_(None)
+
+
+def not_own_transfer() -> ColumnElement[bool]:
+    """Not a move between his own accounts, by the category he files it in; needs `categories` outer-joined.
+    A row not filed yet (between a sync and its refile) falls back to Plaid's own-transfer codes."""
+    detailed = transactions.c.category_detailed
+    not_plaids_transfer = or_(transactions.c.category_id.is_not(None), detailed.is_(None), detailed.not_in(OWN_TRANSFERS))
+    return and_(categories.c.type.is_distinct_from("transfer"), not_plaids_transfer)
 
 
 def list_facets(connection: Connection, user_id: UUID, months: tuple[dt.date, ...]) -> TransactionFacets:
@@ -345,7 +379,7 @@ def list_facets(connection: Connection, user_id: UUID, months: tuple[dt.date, ..
     uses = func.count().label("uses")
     category_rows = connection.execute(
         _joined(select(transactions.c.category_id, uses))
-        .where(bank_links.c.user_id == user_id, transactions.c.category_id.is_not(None), *_in_months(months))
+        .where(bank_links.c.user_id == user_id, transactions.c.category_id.is_not(None), not_deleted(), *_in_months(months))
         .group_by(transactions.c.category_id)
         .order_by(uses.desc(), transactions.c.category_id)
     )
@@ -361,7 +395,7 @@ def totals_by_category(connection: Connection, user_id: UUID, months: tuple[dt.d
     total = func.sum(transactions.c.amount)
     statement = (
         _joined(select(categories.c.id, categories.c.type, total, func.count()))
-        .where(bank_links.c.user_id == user_id, transactions.c.pending.is_(False), categories.c.id.is_not(None), *_in_months(months))
+        .where(bank_links.c.user_id == user_id, transactions.c.pending.is_(False), not_deleted(), categories.c.id.is_not(None), *_in_months(months))
         .group_by(categories.c.id, categories.c.type)
         .order_by(func.abs(total).desc(), categories.c.position)
     )
@@ -400,6 +434,7 @@ def _settled_in(user_id: UUID, category_id: UUID, months: tuple[dt.date, ...]) -
         bank_links.c.user_id == user_id,
         transactions.c.category_id == category_id,
         transactions.c.pending.is_(False),
+        not_deleted(),
         *_in_months(months),
     ]
 

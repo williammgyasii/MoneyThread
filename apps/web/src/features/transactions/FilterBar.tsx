@@ -19,6 +19,7 @@ import { categoriesById, TYPE_LABELS, type Categories, type FiledCategory } from
 import { useGetTransactionFacetsQuery } from './api'
 import { hasFilters, NO_FILTERS, type TransactionFilters } from './filters'
 import type { TransactionFacets } from './schemas'
+import { accountLabel } from '@/lib/accounts'
 
 type Props = {
   filters: TransactionFilters
@@ -34,9 +35,6 @@ function toggled(list: string[], value: string): string[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 }
 
-function accountLabel(account: { name: string; mask: string | null }) {
-  return account.mask ? `${account.name} ••${account.mask}` : account.name
-}
 
 function Menu({ label, count, children }: { label: string; count: number; children: ReactNode }) {
   return (
@@ -82,14 +80,17 @@ function chipsFor(filters: TransactionFilters, facets: TransactionFacets | undef
     const label = named.get(id)?.name ?? 'A category'
     chips.push({ key: `category-${id}`, label, without: { ...filters, categories: filters.categories.filter((c) => c !== id) } })
   }
-  if (filters.direction) {
-    chips.push({ key: 'direction', label: filters.direction === 'in' ? 'Money in' : 'Money out', without: { ...filters, direction: null } })
-  }
   if (filters.pending !== null) {
     chips.push({ key: 'pending', label: filters.pending ? 'Pending' : 'Settled', without: { ...filters, pending: null } })
   }
   if (filters.hideTransfers) {
     chips.push({ key: 'transfers', label: 'No moves between my accounts', without: { ...filters, hideTransfers: false } })
+  }
+  if (filters.stream) {
+    chips.push({ key: 'stream', label: 'One recurring payment', without: { ...filters, stream: null } })
+  }
+  if (filters.deleted) {
+    chips.push({ key: 'deleted', label: 'Deleted only', without: { ...filters, deleted: false } })
   }
   return chips
 }
@@ -127,7 +128,7 @@ export function FilterBar({ filters, onChange }: Props) {
   const { data: facets } = useGetTransactionFacetsQuery(filters.months)
   const { data: categories } = useGetCategoriesQuery()
   const chips = chipsFor(filters, facets, categoriesById(categories))
-  const types = [filters.direction, filters.pending, filters.hideTransfers || null].filter((f) => f !== null).length
+  const types = [filters.pending, filters.hideTransfers || null].filter((f) => f !== null).length
 
   return (
     <div className="mb-4 space-y-3">
@@ -155,13 +156,6 @@ export function FilterBar({ filters, onChange }: Props) {
           />
         </Menu>
         <Menu label="Type" count={types}>
-          <Choices
-            label="Money"
-            value={filters.direction ?? 'all'}
-            choices={[['all', 'All'], ['in', 'Money in'], ['out', 'Money out']]}
-            onPick={(picked) => onChange({ ...filters, direction: picked === 'all' ? null : picked })}
-          />
-          <DropdownMenuSeparator className={separator} />
           <Choices
             label="Status"
             value={filters.pending === null ? 'any' : filters.pending ? 'pending' : 'settled'}

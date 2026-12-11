@@ -88,6 +88,11 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* A sheet slides in from past the right edge; on a phone, anything out there widens the page for good. */
+  html,
+  body {
+    overflow-x: clip;
+  }
   body {
     @apply min-h-dvh bg-background font-sans text-foreground antialiased;
     /* Inter's single-storey a reads calmer at small sizes. */

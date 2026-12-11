@@ -6,7 +6,7 @@ import { figure, money, muted, notice, panelTitle, quietButton, rows } from '@/l
 import { rowsOf, shown } from './amounts'
 import { useGetCategorySummaryQuery } from './api'
 import { describeChange } from './change'
-import { CategoryRows } from './CategoryRows'
+import { FilteredRows } from '@/features/transactions/FilteredRows'
 import type { CategorySummary, CategoryType, FiledCategory } from './schemas'
 
 const CategoryMonthsChart = lazy(() => import('./charts').then((charts) => ({ default: charts.CategoryMonthsChart })))
@@ -41,7 +41,7 @@ function SheetBody({ id, category, months }: { id: string; category: FiledCatego
         </div>
         <SheetDescription>{months.length > 0 ? months.map((month) => monthTag(month, today)).join(', ') : 'Every month'}</SheetDescription>
       </SheetHeader>
-      <div className="grid gap-6 p-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 p-6">
         {isError && <p className={notice}>The figures didn’t load. Try again in a moment.</p>}
         {summary && <Dashboard summary={summary} type={type} color={category?.color ?? '#a8a29e'} months={months} today={today} />}
         <section aria-labelledby="category-rows">
@@ -53,7 +53,7 @@ function SheetBody({ id, category, months }: { id: string; category: FiledCatego
               See all in Transactions
             </Link>
           </div>
-          <CategoryRows categoryId={id} name={name} months={months} />
+          <FilteredRows label={`Transactions in ${name}`} filters={{ categories: [id], months }} empty="No settled rows in these months." />
         </section>
       </div>
     </>
@@ -91,7 +91,7 @@ function Dashboard({ summary, type, color, months, today }: DashboardProps) {
           <ul aria-label="Top merchants" className={rows}>
             {summary.merchants.map((merchant) => (
               <li key={merchant.name} className="flex items-center gap-3 py-2 text-sm">
-                <span className="min-w-0 flex-1 truncate">{merchant.name}</span>
+                <span className="min-w-0 flex-1 truncate" title={merchant.name}>{merchant.name}</span>
                 <span className="text-xs tabular-nums text-ink-muted">{merchant.count}</span>
                 <span className={`${money} w-24 text-right`}>{shown(type, merchant.total)}</span>
               </li>
@@ -105,7 +105,7 @@ function Dashboard({ summary, type, color, months, today }: DashboardProps) {
 
 function Figure({ label, value }: { label: string; value: string }) {
   return (
-    <li className="rounded-lg bg-raised p-3">
+    <li className="min-w-0 rounded-lg bg-raised p-3" title={value}>
       <span className="block text-xs text-ink-muted">{label}</span>
       <span className={`${figure} block truncate text-base`}>{value}</span>
     </li>

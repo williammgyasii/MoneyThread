@@ -15,7 +15,8 @@ FALLBACK_CODE = "OTHER"
 STARTER: tuple[StarterCategory, ...] = (
     StarterCategory("income", "Paycheck", "#1f8f63", "banknote", ("INCOME_SALARY", "INCOME_WAGES", "INCOME_MILITARY")),
     StarterCategory("income", "Other income", "#0e9f8e", "arrow-down-left", ("INCOME", "TRANSFER_IN", "LOAN_DISBURSEMENTS")),
-    StarterCategory("expense", "Rent and utilities", "#ca8a04", "house", ("RENT_AND_UTILITIES", "HOME_IMPROVEMENT")),
+    StarterCategory("expense", "Rent", "#ca8a04", "house", ("RENT_AND_UTILITIES_RENT",)),
+    StarterCategory("expense", "Utilities", "#f59e0b", "zap", ("RENT_AND_UTILITIES", "HOME_IMPROVEMENT")),
     StarterCategory("expense", "Groceries", "#65a30d", "shopping-cart", ("FOOD_AND_DRINK_GROCERIES",)),
     StarterCategory("expense", "Eating out", "#ea7a1a", "utensils", ("FOOD_AND_DRINK",)),
     StarterCategory("expense", "Transport", "#7c6cf0", "car", ("TRANSPORTATION", "GENERAL_SERVICES_AUTOMOTIVE")),
@@ -38,11 +39,13 @@ STARTER: tuple[StarterCategory, ...] = (
         (
             "TRANSFER_OUT_WIRE",
             "TRANSFER_OUT_TRANSFER_OUT_FROM_APPS",
-            "GOVERNMENT_AND_NON_PROFIT_DONATIONS",
             "GENERAL_SERVICES_CHILDCARE",
             "GENERAL_MERCHANDISE_GIFTS_AND_NOVELTIES",
         ),
     ),
+    StarterCategory("expense", "Church", "#7c3aed", "church", ("GOVERNMENT_AND_NON_PROFIT_DONATIONS",)),
+    # Plaid can't tell a tithe from other giving; his rules file it.
+    StarterCategory("expense", "Tithe", "#a855f7", "hand-coins", ()),
     StarterCategory("expense", "Fees", "#c8443a", "badge-dollar-sign", ("BANK_FEES",)),
     StarterCategory("expense", "Debt payments", "#4f46e5", "landmark", ("LOAN_PAYMENTS",)),
     StarterCategory("expense", "Other", "#a8a29e", "circle", ("OTHER", "TRANSFER_OUT")),

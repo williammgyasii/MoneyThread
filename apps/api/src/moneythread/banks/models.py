@@ -76,6 +76,8 @@ class TransactionRecord:
     location: dict[str, Any] | None = None
     payment_meta: dict[str, Any] | None = None
     counterparties: list[dict[str, Any]] | None = None
+    # On a posted row, Plaid's id for the pending row it replaces.
+    pending_transaction_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,3 +124,5 @@ class RecurringStreamRecord:
     status: str
     category: str | None
     category_detailed: str | None
+    # The payments Plaid counted in it, by Plaid's transaction id.
+    transaction_ids: tuple[str, ...] = ()

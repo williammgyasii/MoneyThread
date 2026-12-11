@@ -1,7 +1,7 @@
 import { Fragment, type ComponentType } from 'react'
 import { Link, useLocation } from 'react-router'
 import { LinkBankButton } from '@/features/banks/LinkBankButton'
-import { AccountsIcon, BillsIcon, CategoriesIcon, CollapseIcon, HomeIcon, PlusIcon, RecurringIcon, RefreshIcon, TransactionsIcon } from './icons'
+import { AccountsIcon, BillsIcon, BudgetIcon, CategoriesIcon, CollapseIcon, HomeIcon, PlusIcon, RecurringIcon, RefreshIcon, TransactionsIcon } from './icons'
 import { useSidebarCollapsed } from './useSidebarCollapsed'
 
 // `desktopOnly`: left out of the phone's tabs, which have room for five; the picker's "Edit categories…" still reaches it.
@@ -24,6 +24,7 @@ const GROUPS: { name: string | null; pages: Page[] }[] = [
   {
     name: 'Planning',
     pages: [
+      { to: '/budget', label: 'Budget', Icon: BudgetIcon, desktopOnly: true },
       { to: '/recurring', label: 'Recurring', Icon: RecurringIcon },
       { to: '/bills', label: 'Bills', Icon: BillsIcon },
     ],

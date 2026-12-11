@@ -125,6 +125,18 @@ Web only: the rules API is unchanged.
 - [x] 13.1 Web: `RulesSheet` with `RulesList` behind a Rules button on Transactions; out of `CategoriesEditor`
 - [x] 13.2 Playwright (desktop): Rules → Add a rule → saved, the Rules list shows it; Edit categories has no rules list
 
+## 14. An archived category takes no new rows (decision 14, 12-10)
+
+A rule or Plaid code pointing at an archived category is passed over for the next match (next rule, Plaid's broader
+code, then Other); a row already in it stays. Other can't be archived. No migration.
+
+- [x] 14.1 `file_row(..., archived)`: passes over an archived target unless the row is in it already (6 unit tests)
+- [x] 14.2 `refile` hands it the reader's archived ids; covers sync, rule changes, a hand-back and the backfill script
+- [x] 14.3 Archiving the category the `OTHER` code points to is 409 (`editing.FallbackCategory`); live-API tests for
+      both the hand-back and the 409
+- [x] 14.4 Web: the editor says why Other stays ("Other catches rows nothing else fits, so it can’t be archived.")
+- [x] 14.5 Playwright (desktop): Archive Other → that message, and Other is still in the list
+
 ## How the browser runs while building
 
 Only the group being built, desktop only, failures only:

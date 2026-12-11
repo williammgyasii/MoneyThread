@@ -79,6 +79,9 @@ and every TapTap Send row (past, and the next one a sync brings) shows Family su
 12. **Rules live on Transactions**: a Rules button opens a sheet with the list and Add a rule; the Edit categories
     dialog loses its copy.
 13. Built as groups 11–13 of this change, shipped with it.
+14. (12-10) **A refund lowers its category's spending**, Home's Spending card included, the way YNAB and Monarch file
+    returns. **An archived category takes no new rows**: a rule or Plaid code pointing at it passes to the next match
+    (next rule, Plaid's broader code, then Other); rows already in it stay. **Other can't be archived.** Group 14.
 
 ## Questions
 

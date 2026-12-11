@@ -58,3 +58,14 @@ test rules. Whole spec, watch run (headed Chrome): 24 passed, 1 skipped (the pho
 - Open, to know: Group 6's "rule moves a row" test reads the rule the test before made, so it passes only when the
   whole describe runs, not alone with `-g`.
 - Look: `own-categories-sheet-desktop.png` (the sheet) and `own-categories-rules-desktop.png` (the Rules sheet).
+
+## Group 14: an archived category takes no new rows (12-10, local stack on prod-copy)
+
+Spec `e2e/own-categories.e2e.ts`, desktop, `-g "Group 5"` (the new case sits with archiving): 4 passed (26.8s).
+
+- WHEN he clicks Archive Other THEN the editor says "Other catches rows nothing else fits, so it can’t be archived."
+  and Other stays in the list. Pass.
+- Fixed (setup): the first run failed on Google One because the stack had started on dev data, not prod-copy
+  (`MONEYTHREAD_DATA=prod-copy`); its cleanup removed the Second job it made on dev. Re-run on prod-copy passed.
+- Where a new row goes once its category is archived has no browser case: no sync brings a new row on demand, so the
+  live-API test (hand a row back with Transport archived → Other) proves it.

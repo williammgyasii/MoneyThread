@@ -57,11 +57,10 @@
 
 ## Decisions for release
 
-- [ ] **Home's Spending card now nets refunds** (decision 10, as built): it is the Categories page's expense total, so
-      a refund lowers it; before, it counted money out only. On prod-copy's data the two differ by the month's
-      refunds. Cash flow still shows money out. William to confirm before release; nothing to migrate either way.
+- [x] **Home's Spending card now nets refunds** (decision 10, as built): it is the Categories page's expense total, so
+      a refund lowers it; before, it counted money out only. Cash flow still shows money out. William, 12-10: keep
+      netting (YNAB and Monarch file a return under the purchase's category). Nothing to migrate.
 
-- [ ] **An archived category still receives new rows from its Plaid codes.** Archiving hides it from the picker and
-      keeps its rows, as agreed; but the next Coffee charge from Plaid still lands in an archived Coffee. Options:
-      leave it (he moves the codes by making a rule), or have filing skip an archived target and use Other for
-      new rows only. William to pick; no prod data depends on it yet (no category archived on prod).
+- [x] **An archived category still received new rows from its Plaid codes.** William, 12-10: a rule or code pointing
+      at an archived category passes to the next match, rows already in it stay, and Other can't be archived
+      (decision 14, group 14). No migration; no category is archived on prod.

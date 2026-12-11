@@ -14,7 +14,7 @@ export function CategoriesEditor() {
   const [showArchived, setShowArchived] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
-  // `kept`: what a 409 means for a delete, in place of the taken-name message.
+  // `kept`: what a 409 means for a delete or an archive, in place of the taken-name message.
   const tell: Tell = (error, name, kept) =>
     setProblem(statusOf(error) === 409 ? (kept ?? `There’s already one named “${name}”.`) : 'Couldn’t save that. Try again.')
 
@@ -95,7 +95,11 @@ function TypeSection({ type, listed, showArchived, tell, clear }: SectionProps) 
             <ArchiveButton
               name={category.name}
               archived={category.archived}
-              onClick={() => changeCategory({ id: category.id, archived: !category.archived })}
+              onClick={() =>
+                changeCategory({ id: category.id, archived: !category.archived })
+                  .unwrap()
+                  .then(clear, (error) => tell(error, category.name, `${category.name} catches rows nothing else fits, so it can’t be archived.`))
+              }
             />
             {category.archived && (
               <DeleteButton

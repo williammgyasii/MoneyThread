@@ -690,6 +690,28 @@ async def test_when_a_category_is_archived_then_its_rows_keep_it_but_it_cannot_b
     assert client.patch(f"/api/categories/{transport}", json={"archived": False}).status_code == 200
 
 
+async def test_when_a_row_handed_back_to_plaid_points_at_an_archived_category_then_it_goes_to_other(api):
+    client, _ = api
+    link_first_platypus(client)
+    transport = category_id(client, "Transport")
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    client.patch(f"/api/transactions/{uber['id']}", json={"category_id": category_id(client, "Between my accounts")})
+    client.patch(f"/api/categories/{transport}", json={"archived": True})
+
+    handed_back = client.patch(f"/api/transactions/{uber['id']}", json={"category_id": None})
+
+    assert (handed_back.json()["category"]["name"], handed_back.json()["category_set_by"]) == ("Other", "plaid")
+
+
+async def test_when_other_is_archived_then_it_is_409_and_stays_open(api):
+    client, _ = api
+
+    answered = client.patch(f"/api/categories/{category_id(client, 'Other')}", json={"archived": True})
+
+    assert answered.status_code == 409
+    assert category_named(client, "Other")["archived"] is False
+
+
 async def test_when_a_category_is_another_readers_then_changing_it_is_not_found(api, new_user):
     client, _ = api
     transport = category_id(client, "Transport")

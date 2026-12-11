@@ -8,6 +8,7 @@ from sqlalchemy import Connection
 from moneythread.categories import categories_store
 from moneythread.categories.models import CategoryType
 from moneythread.categories.refiling import ensure_starter
+from moneythread.categories.starter import FALLBACK_CODE
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
 
@@ -25,6 +26,10 @@ class InUse(Exception):
 
 class NameTaken(Exception):
     """Another of the reader's categories already has the name."""
+
+
+class FallbackCategory(Exception):
+    """The category rows go to when nothing else fits can't be archived."""
 
 
 async def create_category(
@@ -66,6 +71,8 @@ async def change_category(
         values: dict = {key: value for key, value in (("color", color), ("icon", icon)) if value is not None}
         if name is not None:
             values["name"] = name.strip()
+        if archived and categories_store.plaid_map(connection, user.id).get(FALLBACK_CODE) == category_id:
+            raise FallbackCategory
         if archived is not None:
             values["archived_at"] = dt.datetime.now(dt.UTC) if archived else None
         moved = type is not None and type != category.type

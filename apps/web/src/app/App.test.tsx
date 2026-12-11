@@ -349,7 +349,8 @@ function transactionsPage(params: URLSearchParams) {
 
 type Edit = { type?: 'income' | 'expense' | 'transfer'; name?: string; position?: number; archived?: boolean }
 
-// Shapes `categoryState` the way the API does: a taken name is 409, a move or a position puts it there.
+// Shapes `categoryState` the way the API does: a taken name is 409, archiving Other (`c-other`) is 409, a move or a
+// position puts it there.
 function editCategories(method: string, pathname: string, edit: Edit) {
   const all = categoryState.types.flatMap((kind) => kind.categories)
   const taken = (id?: string) =>
@@ -363,6 +364,7 @@ function editCategories(method: string, pathname: string, edit: Edit) {
   const categoryId = pathname.match(/^\/api\/categories\/(.+)$/)?.[1]
   if (method === 'PATCH' && categoryId) {
     if (taken(categoryId)) return json({ detail: 'taken' }, 409)
+    if (categoryId === 'c-other' && edit.archived) return json({ detail: 'Other catches rows nothing else fits' }, 409)
     const from = categoryState.types.find((kind) => kind.categories.some((c) => c.id === categoryId))!
     const to = categoryState.types.find((kind) => kind.type === (edit.type ?? from.type))!
     const category = from.categories.find((c) => c.id === categoryId)!
@@ -2235,6 +2237,17 @@ describe('Shaping his categories', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show archived' }))
     await userEvent.click(screen.getByRole('button', { name: 'Restore Coffee' }))
     await waitFor(() => expect(bodies['PATCH /api/categories/c-coffee']).toEqual({ archived: false }))
+  })
+
+  it('WHEN Other is archived THEN it stays in the list with the reason', async () => {
+    categoryState.types[1].categories.push({ id: 'c-other', name: 'Other', color: '#a8a29e', icon: 'circle', archived: false })
+    fakeApi()
+    await openCategoryEditor()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Archive Other' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Other catches rows nothing else fits, so it can’t be archived.')
+    expect(namesIn('Expenses')).toContain('Other')
   })
 
   it('WHEN an archived category nothing uses is deleted THEN it goes, and one still in use stays with a reason', async () => {

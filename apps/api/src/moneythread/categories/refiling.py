@@ -19,9 +19,10 @@ def refile(connection: Connection, user_id: UUID) -> int:
     rules = categories_store.list_rules(connection, user_id)
     plaid_map = categories_store.plaid_map(connection, user_id)
     fallback = plaid_map[FALLBACK_CODE]
+    archived = frozenset(category.id for category in categories_store.list_categories(connection, user_id) if category.archived_at is not None)
     moved: dict[UUID, Filing] = {}
     for row in transactions_store.list_rows_to_file(connection, user_id):
-        filing = file_row(row, rules, plaid_map, fallback=fallback)
+        filing = file_row(row, rules, plaid_map, fallback=fallback, archived=archived)
         if (filing.category_id, filing.set_by, filing.rule_clash) != (row.category_id, row.set_by, row.rule_clash):
             moved[row.id] = filing
     transactions_store.save_filings(connection, moved)

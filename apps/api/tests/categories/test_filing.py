@@ -1,11 +1,11 @@
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from moneythread.categories.filing import clashes_with, file_row, matches
 from moneythread.categories.models import CategoryRule, Filing, RowToFile, RuleField, RuleMatch
 
-WIRES, FAMILY, SUBSCRIPTIONS, OTHER = uuid4(), uuid4(), uuid4(), uuid4()
-PLAID_MAP = {"TRANSFER_OUT_WIRE": WIRES, "TRANSFER_OUT": uuid4(), "OTHER": OTHER}
+WIRES, TRANSFERS, FAMILY, SUBSCRIPTIONS, OTHER = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+PLAID_MAP = {"TRANSFER_OUT_WIRE": WIRES, "TRANSFER_OUT": TRANSFERS, "OTHER": OTHER}
 
 TAPTAP = RowToFile(
     id=uuid4(),
@@ -22,8 +22,8 @@ def a_rule(value: str, category_id=FAMILY, *, field: RuleField = "description", 
     return CategoryRule(id=uuid4(), field=field, match=match, value=value, category_id=category_id)
 
 
-def file(row: RowToFile, *rules: CategoryRule) -> Filing:
-    return file_row(row, list(rules), PLAID_MAP, fallback=OTHER)
+def file(row: RowToFile, *rules: CategoryRule, archived: frozenset[UUID] = frozenset()) -> Filing:
+    return file_row(row, list(rules), PLAID_MAP, fallback=OTHER, archived=archived)
 
 
 def test_when_no_rule_matches_then_plaids_detailed_code_files_the_row():
@@ -62,6 +62,38 @@ def test_when_a_row_was_filed_by_a_rule_that_is_gone_then_plaid_files_it_again()
     by_old_rule = replace(TAPTAP, category_id=FAMILY, set_by="rule")
 
     assert file(by_old_rule) == Filing(category_id=WIRES, set_by="plaid", rule_clash=None)
+
+
+def test_when_plaids_detailed_code_points_at_an_archived_category_then_its_top_level_code_files_a_new_row():
+    assert file(TAPTAP, archived=frozenset({WIRES})) == Filing(category_id=TRANSFERS, set_by="plaid", rule_clash=None)
+
+
+def test_when_both_plaid_codes_point_at_archived_categories_then_a_new_row_goes_to_the_fallback():
+    assert file(TAPTAP, archived=frozenset({WIRES, TRANSFERS})).category_id == OTHER
+
+
+def test_when_a_row_is_already_in_the_archived_category_plaid_points_at_then_it_stays():
+    already = replace(TAPTAP, category_id=WIRES, set_by="plaid")
+
+    assert file(already, archived=frozenset({WIRES})) == Filing(category_id=WIRES, set_by="plaid", rule_clash=None)
+
+
+def test_when_the_first_matching_rules_category_is_archived_then_the_next_rule_files_a_new_row_with_no_clash():
+    archived_rule, next_rule = a_rule("TAPTAP", FAMILY), a_rule("PMNT SENT", SUBSCRIPTIONS)
+
+    filed = file(TAPTAP, archived_rule, next_rule, archived=frozenset({FAMILY}))
+
+    assert filed == Filing(category_id=SUBSCRIPTIONS, set_by="rule", rule_clash=None)
+
+
+def test_when_the_only_matching_rules_category_is_archived_then_plaid_files_a_new_row():
+    assert file(TAPTAP, a_rule("taptap"), archived=frozenset({FAMILY})) == Filing(category_id=WIRES, set_by="plaid", rule_clash=None)
+
+
+def test_when_a_rule_filed_a_row_into_a_category_since_archived_then_the_row_stays():
+    already = replace(TAPTAP, category_id=FAMILY, set_by="rule")
+
+    assert file(already, a_rule("taptap"), archived=frozenset({FAMILY})) == Filing(category_id=FAMILY, set_by="rule", rule_clash=None)
 
 
 def test_contains_on_the_description_ignores_case():

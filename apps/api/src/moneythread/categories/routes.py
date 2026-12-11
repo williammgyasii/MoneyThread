@@ -198,6 +198,8 @@ def _answered():
         raise HTTPException(409, "something still files into it") from error
     except editing.NameTaken as error:
         raise HTTPException(409, "that name is already used") from error
+    except editing.FallbackCategory as error:
+        raise HTTPException(409, "Other catches rows nothing else fits") from error
 
 
 def categories_json(listed: list[Category]) -> dict:

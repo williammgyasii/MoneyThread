@@ -235,6 +235,16 @@ test.describe('Group 5: he shapes his list', () => {
     await expect(page.getByRole('listbox', { name: 'Categories' })).toContainText('No category matches')
   })
 
+  test('WHEN he archives Other THEN it stays, with the reason (group 14)', async ({ page }, info) => {
+    test.skip(info.project.name === 'phone', 'the same editor as on the wide screen')
+    await page.goto('/categories')
+    const editor = await openEditor(page)
+    await editor.getByRole('button', { name: 'Archive Other', exact: true }).click()
+
+    await expect(editor.getByRole('alert')).toHaveText('Other catches rows nothing else fits, so it can’t be archived.')
+    await expect(editor.getByRole('textbox', { name: 'Rename Other', exact: true })).toBeVisible()
+  })
+
   test('WHEN Edit categories… is clicked in the picker THEN the Categories panel opens over the table', async ({ page }, info) => {
     test.skip(info.project.name === 'phone', 'shares the data the tests above made')
     await page.goto('/transactions?q=Google%20One')

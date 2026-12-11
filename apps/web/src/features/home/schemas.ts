@@ -17,7 +17,8 @@ export const cashFlowSchema = z.object({
 export const spendingSchema = z.object({
   month,
   total: money,
-  categories: z.array(z.object({ category: z.string(), amount: money })),
+  // His expense categories, biggest first; `id` null holds the rest, past the top five.
+  categories: z.array(z.object({ id: z.string().nullable(), amount: money })),
 })
 
 export const calendarSchema = z.object({

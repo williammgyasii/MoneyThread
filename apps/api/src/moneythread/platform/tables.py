@@ -10,10 +10,11 @@ from sqlalchemy import (
     Numeric,
     Table,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
 metadata = MetaData(
     naming_convention={
@@ -44,7 +45,7 @@ users = Table(
     metadata,
     _id(),
     Column("email", Text, nullable=False, unique=True),
-    # When the reader last opened Transactions; rows first seen after it are new to them.
+    # No longer read or written (own-categories, 2026-12-05); dropped in a later release.
     Column("transactions_seen_at", DateTime(timezone=True)),
     # The first posted day of transactions the reader keeps; the sync drops older ones. Null keeps everything.
     Column("history_starts_on", Date),
@@ -175,7 +176,54 @@ transactions = Table(
     Column("counterparties", JSONB(none_as_null=True)),
     # When MoneyThread first stored the row; null for rows stored before 2026-12-05. Never updated.
     Column("first_seen_at", DateTime(timezone=True), server_default=func.now()),
+    # The reader's category for the row, and who chose it: 'you', a 'rule', or 'plaid' (its code, mapped). Null until
+    # the row is first filed. The sync never writes these; filing does.
+    Column("category_id", UUID(as_uuid=True), ForeignKey("categories.id", ondelete="SET NULL")),
+    Column("category_set_by", Text),
+    # Every rule that matched, when more than one did.
+    Column("rule_clash", ARRAY(UUID(as_uuid=True))),
     # When Plaid last changed the row; an unchanged re-send leaves it.
     _timestamp("updated_at"),
     Index(None, "account_id", "date"),
+    Index(None, "category_id"),
+)
+
+# The reader's categories, each under a type (income, expense or transfer); `position` orders them within it.
+categories = Table(
+    "categories",
+    metadata,
+    _id(),
+    _owner("user_id", "users"),
+    Column("type", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("color", Text, nullable=False),
+    Column("icon", Text, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("archived_at", DateTime(timezone=True)),
+    _timestamp("created_at"),
+    UniqueConstraint("user_id", "name"),
+)
+
+# Which of the reader's categories each Plaid code files a row in.
+plaid_category_map = Table(
+    "plaid_category_map",
+    metadata,
+    Column("user_id", UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("plaid_code", Text, primary_key=True),
+    _owner("category_id", "categories"),
+)
+
+# Files rows whose description or merchant matches `value`; the lowest `position` wins.
+category_rules = Table(
+    "category_rules",
+    metadata,
+    _id(),
+    _owner("user_id", "users"),
+    Column("field", Text, nullable=False),
+    Column("match", Text, nullable=False),
+    Column("value", Text, nullable=False),
+    _owner("category_id", "categories"),
+    Column("position", Integer, nullable=False),
+    _timestamp("created_at"),
+    Index(None, "user_id"),
 )

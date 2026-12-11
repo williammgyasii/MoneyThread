@@ -1,13 +1,16 @@
-import datetime as dt
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+
+from moneythread.categories.picking import NotFound, pick_category
 
 from moneythread.deps import get_current_user, get_database
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
 from moneythread.platform.money_json import money
+from moneythread.platform.months import Months, first_days
 from moneythread.transactions.cursor import decode_cursor, encode_cursor
 from moneythread.transactions.listing import (
     MAX_PAGE_SIZE,
@@ -22,10 +25,11 @@ from moneythread.transactions.models import (
     TransactionQuery,
     TransactionSort,
     TransactionsPage,
+    FiledCategory,
     TransactionView,
     TransferSide,
 )
-from moneythread.transactions.visits import last_visit, record_visit
+from moneythread.transactions.times import bank_time
 
 router = APIRouter(prefix="/api")
 
@@ -38,11 +42,10 @@ async def get_transactions(
     page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     cursor: str | None = None,
     account: list[UUID] = Query([]),
-    category: list[str] = Query([]),
+    category: list[UUID] = Query([]),
     direction: Direction | None = None,
     pending: bool | None = None,
-    since: dt.date | None = Query(None, alias="from"),
-    until: dt.date | None = Query(None, alias="to"),
+    month: Months = None,
     transfers: Literal["hide"] | None = None,
     user: User = Depends(get_current_user),
     database: Database = Depends(get_database),
@@ -57,11 +60,10 @@ async def get_transactions(
             page_size=page_size,
             after=after,
             account_ids=tuple(account),
-            categories=tuple(category),
+            category_ids=tuple(category),
             direction=direction,
             pending=pending,
-            since=since,
-            until=until,
+            months=first_days(month),
             hide_own_transfers=transfers == "hide",
         )
         page = await load_transactions_page(database, user, query)
@@ -72,23 +74,10 @@ async def get_transactions(
 
 @router.get("/transactions/facets")
 async def get_transaction_facets(
-    user: User = Depends(get_current_user), database: Database = Depends(get_database)
+    month: Months = None, user: User = Depends(get_current_user), database: Database = Depends(get_database)
 ) -> dict:
-    """What the filters can pick from."""
-    return transaction_facets_json(await load_transaction_facets(database, user))
-
-
-@router.get("/transactions/seen")
-async def get_last_visit(user: User = Depends(get_current_user), database: Database = Depends(get_database)) -> dict:
-    """The reader's previous visit, read before the page records this one."""
-    seen_at = await last_visit(database, user)
-    return {"seen_at": seen_at.isoformat() if seen_at else None}
-
-
-@router.post("/transactions/seen", status_code=204)
-async def post_visit(user: User = Depends(get_current_user), database: Database = Depends(get_database)) -> Response:
-    await record_visit(database, user)
-    return Response(status_code=204)
+    """What the filters can pick from, counted in the months asked for (none: every month)."""
+    return transaction_facets_json(await load_transaction_facets(database, user, first_days(month)))
 
 
 @router.get("/transactions/{transaction_id}")
@@ -102,14 +91,39 @@ async def get_transaction(
     return transaction_detail_json(detail)
 
 
+class CategoryPick(BaseModel):
+    # None hands the row back to the reader's rules and Plaid.
+    category_id: UUID | None
+
+
+@router.patch("/transactions/{transaction_id}")
+async def patch_transaction(
+    transaction_id: UUID,
+    pick: CategoryPick,
+    user: User = Depends(get_current_user),
+    database: Database = Depends(get_database),
+) -> dict:
+    """Files the row in one of the reader's categories; 404 for anyone else's row or category."""
+    try:
+        await pick_category(database, user, transaction_id, pick.category_id)
+    except NotFound as error:
+        raise HTTPException(404, "no such transaction or category") from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    detail = await load_transaction_detail(database, user, transaction_id)
+    if detail is None:
+        raise HTTPException(404, "no such transaction")
+    return transaction_row_json(detail.row)
+
+
 def transaction_detail_json(detail: TransactionDetail) -> dict:
     row = transaction_row_json(detail.row)
     return {
         **row,
         "account": {**row["account"], "type": detail.account_type, "subtype": detail.account_subtype},
         "balance_before": money(detail.balance_before),
-        "datetime": detail.datetime.isoformat() if detail.datetime else None,
-        "authorized_datetime": detail.authorized_datetime.isoformat() if detail.authorized_datetime else None,
+        "datetime": detail.row.datetime.isoformat() if detail.row.datetime else None,
+        "authorized_datetime": detail.row.authorized_datetime.isoformat() if detail.row.authorized_datetime else None,
         "website": detail.website,
         "category_confidence": detail.category_confidence,
         "original_description": detail.original_description,
@@ -131,7 +145,7 @@ def transaction_facets_json(facets: TransactionFacets) -> dict:
             }
             for account in facets.accounts
         ],
-        "categories": [{"category": c.category, "count": c.count} for c in facets.categories],
+        "categories": [{"id": str(c.category_id), "count": c.count} for c in facets.categories],
     }
 
 
@@ -153,6 +167,7 @@ def transactions_page_json(page: TransactionsPage) -> dict:
 
 
 def transaction_row_json(transaction: TransactionView) -> dict:
+    time = bank_time(authorized_datetime=transaction.authorized_datetime, datetime=transaction.datetime)
     return {
         "id": str(transaction.id),
         "date": transaction.date.isoformat(),
@@ -161,18 +176,32 @@ def transaction_row_json(transaction: TransactionView) -> dict:
         "merchant_name": transaction.merchant_name,
         "amount": money(transaction.amount),
         "iso_currency_code": transaction.iso_currency_code,
-        "category": transaction.category,
-        "category_detailed": transaction.category_detailed,
+        "category": filed_json(transaction.filed) if transaction.filed else None,
+        "category_set_by": transaction.category_set_by,
+        "rule_clash": [str(rule_id) for rule_id in transaction.rule_clash or ()],
+        "plaid_category": transaction.category,
+        "plaid_category_detailed": transaction.category_detailed,
         "pending": transaction.pending,
         "logo_url": transaction.logo_url,
         "payment_channel": transaction.payment_channel,
         "balance_after": money(transaction.balance_after),
         "first_seen_at": transaction.first_seen_at.isoformat() if transaction.first_seen_at else None,
+        "time": time.isoformat() if time else None,
         "account": {"id": str(transaction.account_id), "name": transaction.account_name, "mask": transaction.account_mask},
         "bank": bank_json(
             transaction.bank_link_id, transaction.institution_name, transaction.bank_has_logo, transaction.bank_primary_color
         ),
         "counterpart": counterpart_json(transaction.counterpart) if transaction.counterpart else None,
+    }
+
+
+def filed_json(filed: FiledCategory) -> dict:
+    return {
+        "id": str(filed.id),
+        "name": filed.name,
+        "type": filed.type,
+        "color": filed.color,
+        "icon": filed.icon,
     }
 
 

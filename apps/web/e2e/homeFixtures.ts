@@ -38,12 +38,12 @@ export const spending = {
   month: thisMonth,
   total: '-640.20',
   categories: [
-    { category: 'FOOD_AND_DRINK', amount: '-250.10' },
-    { category: 'TRANSPORTATION', amount: '-140.00' },
-    { category: 'ENTERTAINMENT', amount: '-95.49' },
-    { category: 'GENERAL_MERCHANDISE', amount: '-90.00' },
-    { category: 'MEDICAL', amount: '-40.00' },
-    { category: 'OTHER', amount: '-24.61' },
+    { id: 'fixture-eating-out', amount: '-250.10' },
+    { id: 'fixture-transport', amount: '-140.00' },
+    { id: 'fixture-entertainment', amount: '-95.49' },
+    { id: 'fixture-shopping', amount: '-90.00' },
+    { id: 'fixture-health', amount: '-40.00' },
+    { id: null, amount: '-24.61' },
   ],
 }
 

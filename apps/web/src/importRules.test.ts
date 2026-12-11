@@ -12,7 +12,15 @@ const SOURCES = Object.fromEntries(
 const CROSS_FEATURE = new Map([
   ['features/home/components/RecentTransactionsCard.tsx -> features/transactions/api', 'Home asks for the newest few'],
   ['features/home/components/RecentTransactionsCard.tsx -> features/transactions/TransactionRow', 'and lists them the same way'],
+  ['features/home/components/SpendingCard.tsx -> features/categories/api', 'Spending names and colours his categories'],
+  ['features/categories/CategoryRows.tsx -> features/transactions/api', "a category's sheet lists the rows it adds up"],
+  ['features/categories/CategoryRows.tsx -> features/transactions/LoadMore', 'paged the way Transactions pages them'],
   ['features/home/components/ThisMonthCard.tsx -> features/planning/api', 'This month adds up recurring money'],
+  ['features/transactions/FilterBar.tsx -> features/categories/api', 'the Category filter lists his categories by type'],
+  ['features/transactions/TransactionsTable.tsx -> features/categories/CategoryPicker', "a row's category is picked in place"],
+  ['features/transactions/TransactionSheet.tsx -> features/categories/CategoryPicker', 'and in its sheet'],
+  ['features/transactions/TransactionsPage.tsx -> features/categories/RuleOffer', 'after a pick, it offers a rule for rows like it'],
+  ['features/transactions/TransactionsPage.tsx -> features/categories/RulesPanel', 'his rules sit beside the rows they file'],
 ])
 
 // The shell loads the ledger once and hands it to its pages; tests may build the app's store.

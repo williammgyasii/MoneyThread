@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 import datetime as dt
 from decimal import Decimal
+from uuid import UUID
 from typing import Literal
 
 
@@ -28,13 +29,14 @@ class MonthFlow:
 
 @dataclass(frozen=True)
 class CategoryAmount:
-    category: str
+    # One of the reader's categories; None holds the rest, past the top few.
+    category_id: UUID | None
     amount: Decimal
 
 
 @dataclass(frozen=True)
 class Spending:
-    """A month's money out by category, biggest first; the rest past the top few are OTHER."""
+    """A month's expenses by the reader's category, net of refunds, biggest first; the rest past the top few together."""
 
     month: dt.date
     total: Decimal

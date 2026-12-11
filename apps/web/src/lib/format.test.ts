@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { categoryLook } from './categories'
-import { formatAgo, formatDate, greeting } from './dates'
+import { formatAgo, formatDate, greeting, monthTag, recentMonths } from './dates'
 import { formatChange, formatCompact } from './money'
 
 describe('greeting', () => {
@@ -92,5 +92,25 @@ describe('how long ago', () => {
 
   it('WHEN the clock is a little behind the server THEN it still reads just now', () => {
     expect(formatAgo('2026-12-05T18:00:20Z', now)).toBe('just now')
+  })
+})
+
+describe('recentMonths', () => {
+  it('WHEN it is Dec 5 THEN the last six months are December back to July, newest first', () => {
+    expect(recentMonths('2026-12-05')).toEqual(['2026-12', '2026-11', '2026-10', '2026-09', '2026-08', '2026-07'])
+  })
+
+  it('WHEN it is February THEN the months run back into last year', () => {
+    expect(recentMonths('2027-02-01', 3)).toEqual(['2027-02', '2027-01', '2026-12'])
+  })
+})
+
+describe('monthTag', () => {
+  it.each([
+    ['2026-11', '2026-12-05', 'Nov'],
+    ['2025-12', '2026-12-05', 'Dec 2025'],
+    ['2026-12', '2027-01-10', 'Dec 2026'],
+  ])('WHEN the month is %s and today is %s THEN the tag reads %s', (month, today, words) => {
+    expect(monthTag(month, today)).toBe(words)
   })
 })

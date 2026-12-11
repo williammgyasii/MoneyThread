@@ -1,3 +1,4 @@
+import datetime as dt
 from dataclasses import replace
 from uuid import UUID
 
@@ -19,12 +20,9 @@ MAX_PAGE_SIZE = 200
 
 
 async def load_transactions_page(database: Database, user: User, query: TransactionQuery) -> TransactionsPage:
-    """Raises ValueError for a cursor made under another sort (its place means nothing in this order),
-    or dates that end before they start."""
+    """Raises ValueError for a cursor made under another sort (its place means nothing in this order)."""
     if query.after is not None and (query.after.sort, query.after.descending) != (query.sort, query.descending):
         raise ValueError("the cursor belongs to another sort")
-    if query.since is not None and query.until is not None and query.since > query.until:
-        raise ValueError("the dates end before they start")
 
     def read(connection: Connection) -> TransactionsPage:
         page = transactions_store.list_page(connection, user.id, query)
@@ -35,8 +33,8 @@ async def load_transactions_page(database: Database, user: User, query: Transact
     return await database.run(read)
 
 
-async def load_transaction_facets(database: Database, user: User) -> TransactionFacets:
-    return await database.run(lambda connection: transactions_store.list_facets(connection, user.id))
+async def load_transaction_facets(database: Database, user: User, months: tuple[dt.date, ...]) -> TransactionFacets:
+    return await database.run(lambda connection: transactions_store.list_facets(connection, user.id, months))
 
 
 async def load_transaction_detail(database: Database, user: User, transaction_id: UUID) -> TransactionDetail | None:

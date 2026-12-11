@@ -49,7 +49,10 @@ async def api(database, new_user, exchange_error, institution):
             SyncPage(
                 added=[
                     plaid_transaction(f"t1-{suffix}", account_id=account_id, amount=12.5, date="2026-11-30"),
-                    plaid_transaction(f"t2-{suffix}", account_id=account_id, amount=-2500, name="Payroll", date="2026-11-29"),
+                    plaid_transaction(
+                        f"t2-{suffix}", account_id=account_id, amount=-2500, name="Payroll", date="2026-11-29",
+                        personal_finance_category={"primary": "INCOME", "detailed": "INCOME_WAGES", "confidence_level": "VERY_HIGH"},
+                    ),
                 ],
                 modified=[],
                 removed_ids=[],
@@ -79,6 +82,18 @@ async def api(database, new_user, exchange_error, institution):
     app.dependency_overrides[get_cipher] = lambda: cipher
     app.dependency_overrides[get_settings] = lambda: unlocked_settings
     return TestClient(app), plaid
+
+
+def category_id(client: TestClient, name: str) -> str:
+    return category_named(client, name)["id"]
+
+
+def category_named(client: TestClient, name: str) -> dict:
+    for kind in client.get("/api/categories").json()["types"]:
+        for category in kind["categories"]:
+            if category["name"] == name:
+                return {**category, "type": kind["type"]}
+    raise AssertionError(f"no category named {name}")
 
 
 def link_first_platypus(client: TestClient):
@@ -271,7 +286,7 @@ async def test_when_spending_is_loaded_then_it_has_the_months_total_and_categori
     assert spending == {
         "month": "2026-11",
         "total": "-12.50",
-        "categories": [{"category": "TRANSPORTATION", "amount": "-12.50"}],
+        "categories": [{"id": category_named(client, "Transport")["id"], "amount": "-12.50"}],
     }
 
 
@@ -327,20 +342,29 @@ async def test_when_transactions_are_paged_then_each_page_says_where_it_came_fro
 
     assert first["total"] == 2 and isinstance(first["next_cursor"], str)
     (row,) = first["transactions"]
-    assert {key: row[key] for key in row if key not in ("id", "account", "bank", "first_seen_at")} == {
+    assert {key: row[key] for key in row if key not in ("id", "account", "bank", "first_seen_at", "category")} == {
         "date": "2026-11-30",
         "authorized_date": None,
         "name": "Uber 063015 SF**POOL**",
         "merchant_name": "Uber",
         "amount": "-12.50",
         "iso_currency_code": "USD",
-        "category": "TRANSPORTATION",
-        "category_detailed": "TRANSPORTATION_TAXIS_AND_RIDE_SHARES",
+        "plaid_category": "TRANSPORTATION",
+        "plaid_category_detailed": "TRANSPORTATION_TAXIS_AND_RIDE_SHARES",
+        "category_set_by": "plaid",
+        "rule_clash": [],
         "pending": False,
         "logo_url": None,
         "payment_channel": None,
         "balance_after": "110.00",
+        "time": None,
         "counterpart": None,
+    }
+    assert {key: value for key, value in row["category"].items() if key != "id"} == {
+        "name": "Transport",
+        "type": "expense",
+        "color": row["category"]["color"],
+        "icon": "car",
     }
     assert dt.datetime.fromisoformat(row["first_seen_at"]).tzinfo is not None
     assert set(row["account"]) == {"id", "name", "mask"}
@@ -373,9 +397,10 @@ async def test_when_transactions_are_sorted_and_searched_then_the_answer_follows
         {"cursor": "not-a-cursor"},
         {"direction": "sideways"},
         {"pending": "maybe"},
-        {"from": "yesterday"},
-        {"from": "2026-12-01", "to": "2026-11-01"},
+        {"month": "2026-13"},
+        {"month": "Nov"},
         {"account": "not-an-id"},
+        {"category": "TRANSPORTATION"},
         {"transfers": "show-twice"},
     ],
 )
@@ -390,11 +415,9 @@ async def test_when_the_transactions_ask_is_not_one_we_answer_then_it_is_422(api
     [
         ({"direction": "in"}, ["Payroll"]),
         ({"direction": "out"}, ["Uber 063015 SF**POOL**"]),
-        ({"category": ["TRANSPORTATION", "FOOD_AND_DRINK"]}, ["Uber 063015 SF**POOL**", "Payroll"]),
-        ({"category": "FOOD_AND_DRINK"}, []),
         ({"pending": "false"}, ["Uber 063015 SF**POOL**", "Payroll"]),
-        ({"from": "2026-12-01"}, []),
-        ({"to": "2026-11-29"}, ["Payroll"]),
+        ({"month": "2026-12"}, []),
+        ({"month": ["2026-10", "2026-11"]}, ["Uber 063015 SF**POOL**", "Payroll"]),
         ({"transfers": "hide"}, ["Uber 063015 SF**POOL**", "Payroll"]),
     ],
 )
@@ -425,19 +448,22 @@ async def test_when_the_filter_choices_are_asked_for_then_they_list_the_accounts
 
     assert {a["name"] for a in facets["accounts"]} >= {"Plaid Checking"}
     assert set(facets["accounts"][0]) == {"id", "name", "mask", "bank"}
-    assert facets["categories"] == [{"category": "TRANSPORTATION", "count": 2}]
+    transport, paycheck = category_id(client, "Transport"), category_id(client, "Paycheck")
+    assert sorted(facets["categories"], key=lambda c: c["id"]) == sorted(
+        [{"id": transport, "count": 1}, {"id": paycheck, "count": 1}], key=lambda c: c["id"]
+    )
 
 
-async def test_when_the_reader_opens_transactions_then_the_last_visit_is_read_and_then_recorded(api):
+async def test_when_the_filter_choices_are_asked_for_months_then_the_counts_are_only_theirs(api):
     client, _ = api
+    link_first_platypus(client)
 
-    never = client.get("/api/transactions/seen").json()
-    recorded = client.post("/api/transactions/seen")
-    after = client.get("/api/transactions/seen").json()
+    november = client.get("/api/transactions/facets", params={"month": "2026-11"}).json()
+    october = client.get("/api/transactions/facets", params={"month": "2026-10"}).json()
 
-    assert never == {"seen_at": None}
-    assert recorded.status_code == 204
-    assert dt.datetime.fromisoformat(after["seen_at"]).tzinfo is not None
+    assert sum(c["count"] for c in november["categories"]) == 2
+    assert october["categories"] == [] and october["accounts"] == november["accounts"]
+    assert client.get("/api/transactions/facets", params={"month": "2026-13"}).status_code == 422
 
 
 async def test_when_one_transaction_is_asked_for_then_it_has_its_row_and_its_details(api):
@@ -524,3 +550,474 @@ async def test_when_a_bank_is_unlinked_then_it_answers_204_and_then_404(api):
     assert client.delete(f"/api/bank-links/{bank_link_id}").status_code == 204
     assert client.delete(f"/api/bank-links/{bank_link_id}").status_code == 404
     assert client.get("/api/ledger").json() == {"bank_links": [], "accounts": []}
+
+
+async def test_when_a_new_reader_asks_for_their_categories_then_the_short_list_comes_back_by_type(api):
+    client, _ = api
+
+    answered = client.get("/api/categories").json()
+
+    assert [kind["type"] for kind in answered["types"]] == ["income", "expense", "transfer"]
+    assert [c["name"] for c in answered["types"][0]["categories"]] == ["Paycheck", "Other income"]
+    assert [c["name"] for c in answered["types"][2]["categories"]] == ["Between my accounts", "Credit card payments"]
+    assert len(answered["types"][1]["categories"]) == 13
+    assert set(answered["types"][1]["categories"][0]) == {"id", "name", "color", "icon", "archived"}
+
+
+async def test_when_filtered_to_categories_then_only_their_rows_come_back(api):
+    client, _ = api
+    link_first_platypus(client)
+    transport, paycheck, eating_out = (category_id(client, name) for name in ("Transport", "Paycheck", "Eating out"))
+
+    both = client.get("/api/transactions", params={"category": [transport, paycheck]}).json()
+    none = client.get("/api/transactions", params={"category": eating_out}).json()
+
+    assert [r["name"] for r in both["transactions"]] == ["Uber 063015 SF**POOL**", "Payroll"]
+    assert none["transactions"] == [] and none["total"] == 0
+
+
+async def test_when_a_row_is_picked_into_a_transfer_category_then_hiding_own_transfers_hides_it(api):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, _payroll] = client.get("/api/transactions").json()["transactions"]
+
+    picked = client.patch(f"/api/transactions/{uber['id']}", json={"category_id": category_id(client, "Between my accounts")})
+    hidden = client.get("/api/transactions", params={"transfers": "hide"}).json()
+
+    assert picked.status_code == 200
+    assert (picked.json()["category"]["name"], picked.json()["category_set_by"]) == ("Between my accounts", "you")
+    assert [r["name"] for r in hidden["transactions"]] == ["Payroll"]
+
+
+async def test_when_a_pick_is_handed_back_then_the_row_is_filed_by_plaid_again(api):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    client.patch(f"/api/transactions/{uber['id']}", json={"category_id": category_id(client, "Between my accounts")})
+
+    handed_back = client.patch(f"/api/transactions/{uber['id']}", json={"category_id": None})
+
+    assert handed_back.status_code == 200
+    assert (handed_back.json()["category"]["name"], handed_back.json()["category_set_by"]) == ("Transport", "plaid")
+
+
+async def test_when_a_row_is_another_readers_then_picking_for_it_is_not_found(api, new_user):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    answered = client.patch(f"/api/transactions/{uber['id']}", json={"category_id": category_id(client, "Between my accounts")})
+
+    assert answered.status_code == 404
+
+
+async def test_when_a_category_is_another_readers_then_picking_it_is_not_found(api, new_user):
+    client, _ = api
+    link_first_platypus(client)
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    owner = client.app.dependency_overrides[get_current_user]  # type: ignore[attr-defined]
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+    strangers_transfers = category_id(client, "Between my accounts")
+    client.app.dependency_overrides[get_current_user] = owner  # type: ignore[attr-defined]
+
+    answered = client.patch(f"/api/transactions/{uber['id']}", json={"category_id": strangers_transfers})
+
+    assert answered.status_code == 404
+    assert client.get(f"/api/transactions/{uber['id']}").json()["category_set_by"] == "plaid"
+
+
+def names_of(client: TestClient, type: str) -> list[str]:
+    return [c["name"] for kind in client.get("/api/categories").json()["types"] if kind["type"] == type for c in kind["categories"]]
+
+
+async def test_when_a_category_is_added_then_it_comes_last_in_its_type(api):
+    client, _ = api
+
+    added = client.post("/api/categories", json={"type": "income", "name": "Second job"})
+
+    assert added.status_code == 201
+    assert names_of(client, "income") == ["Paycheck", "Other income", "Second job"]
+    assert {key: category_named(client, "Second job")[key] for key in ("color", "icon")} == {"color": "#a8a29e", "icon": "circle"}
+
+
+async def test_when_a_name_is_already_used_then_it_is_409(api):
+    client, _ = api
+
+    same_type = client.post("/api/categories", json={"type": "expense", "name": "transport "})
+    other_type = client.post("/api/categories", json={"type": "income", "name": "Transport"})
+    renamed = client.patch(f"/api/categories/{category_id(client, 'Travel')}", json={"name": "Groceries"})
+
+    assert (same_type.status_code, other_type.status_code, renamed.status_code) == (409, 409, 409)
+
+
+async def test_when_a_category_is_renamed_recoloured_and_put_first_then_the_list_follows(api):
+    client, _ = api
+    travel = category_id(client, "Travel")
+
+    changed = client.patch(f"/api/categories/{travel}", json={"name": "Trips", "color": "#123456", "icon": "plane", "position": 0})
+
+    assert changed.status_code == 200
+    assert names_of(client, "expense")[:2] == ["Trips", "Rent and utilities"]
+    assert category_named(client, "Trips")["color"] == "#123456"
+
+
+async def test_when_a_category_moves_to_another_type_then_it_comes_last_there(api):
+    client, _ = api
+
+    moved = client.patch(f"/api/categories/{category_id(client, 'Debt payments')}", json={"type": "transfer"})
+
+    assert moved.status_code == 200
+    assert names_of(client, "transfer") == ["Between my accounts", "Credit card payments", "Debt payments"]
+    assert "Debt payments" not in names_of(client, "expense")
+
+
+async def test_when_a_category_is_archived_then_its_rows_keep_it_but_it_cannot_be_picked(api):
+    client, _ = api
+    link_first_platypus(client)
+    transport = category_id(client, "Transport")
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+
+    archived = client.patch(f"/api/categories/{transport}", json={"archived": True})
+    picked = client.patch(f"/api/transactions/{uber['id']}", json={"category_id": transport})
+
+    assert archived.status_code == 200
+    assert category_named(client, "Transport")["archived"] is True
+    assert client.get(f"/api/transactions/{uber['id']}").json()["category"]["id"] == transport
+    assert picked.status_code == 422
+    assert client.patch(f"/api/categories/{transport}", json={"archived": False}).status_code == 200
+
+
+async def test_when_a_category_is_another_readers_then_changing_it_is_not_found(api, new_user):
+    client, _ = api
+    transport = category_id(client, "Transport")
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    assert client.patch(f"/api/categories/{transport}", json={"name": "Mine now"}).status_code == 404
+    assert client.delete(f"/api/categories/{transport}").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"type": "savings", "name": "X"}, {"type": "expense", "name": "  "}, {"type": "expense", "name": "X", "color": "red"}],
+)
+async def test_when_a_category_is_not_one_we_take_then_it_is_422(api, body):
+    client, _ = api
+
+    assert client.post("/api/categories", json=body).status_code == 422
+
+
+async def test_when_an_unused_category_is_deleted_then_it_is_gone(api):
+    client, _ = api
+    category = client.post("/api/categories", json={"type": "income", "name": "Second job"}).json()
+
+    deleted = client.delete(f"/api/categories/{category['id']}")
+
+    assert deleted.status_code == 204
+    assert "Second job" not in names_of(client, "income")
+
+
+async def test_when_a_category_is_in_use_then_it_cannot_be_deleted(api, new_user):
+    client, _ = api
+    link_first_platypus(client)
+    picked = client.post("/api/categories", json={"type": "expense", "name": "Picked"}).json()
+    [uber, *_] = client.get("/api/transactions").json()["transactions"]
+    client.patch(f"/api/transactions/{uber['id']}", json={"category_id": picked["id"]})
+
+    on_a_row = client.delete(f"/api/categories/{picked['id']}")
+    plaid_codes = client.delete(f"/api/categories/{category_id(client, 'Groceries')}")
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+    not_theirs = client.delete(f"/api/categories/{picked['id']}")
+
+    assert (on_a_row.status_code, plaid_codes.status_code, not_theirs.status_code) == (409, 409, 404)
+
+
+async def spent_in_november_and_december(client: TestClient, plaid) -> None:
+    """Rows with Plaid's codes, on top of First Platypus's two: Plaid sends money out as positive. The row outside
+    both months is a January one."""
+    link_first_platypus(client)
+    account_id = (await plaid.get_balances("access-for-public-sandbox-1"))[0]["account_id"]
+    food = lambda detailed: {"primary": "FOOD_AND_DRINK", "detailed": detailed}  # noqa: E731
+    rows = [
+        ("t-groceries", 30, "2026-12-02", food("FOOD_AND_DRINK_GROCERIES"), False),
+        ("t-lunch", 12, "2026-12-03", food("FOOD_AND_DRINK_RESTAURANT"), False),
+        ("t-dinner", 8, "2026-11-25", food("FOOD_AND_DRINK_RESTAURANT"), False),
+        ("t-pending", 99, "2026-12-04", food("FOOD_AND_DRINK_RESTAURANT"), True),
+        ("t-january", 50, "2027-01-05", food("FOOD_AND_DRINK_RESTAURANT"), False),
+        ("t-savings", 200, "2026-12-01", {"primary": "TRANSFER_OUT", "detailed": "TRANSFER_OUT_SAVINGS"}, False),
+    ]
+    plaid.queue_sync_page(
+        SyncPage(
+            added=[
+                plaid_transaction(f"{row_id}-{account_id}", account_id=account_id, amount=amount, date=date, name=row_id, merchant_name=None,
+                                  personal_finance_category=code, pending=pending)
+                for row_id, amount, date, code, pending in rows
+            ],
+            modified=[], removed_ids=[], accounts=[], next_cursor="c2", has_more=False, update_status="HISTORICAL_UPDATE_COMPLETE",
+        )
+    )
+    assert client.post("/api/bank-links/sync").status_code == 200
+
+
+def totals_of(answer: dict, type: str) -> dict:
+    return next(kind for kind in answer["types"] if kind["type"] == type)
+
+
+async def test_when_home_and_categories_add_up_december_then_they_show_the_same_spending(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+
+    home = client.get("/api/spending", params={"today": "2026-12-05"}).json()
+    categories = client.get("/api/categories/totals", params={"month": "2026-12"}).json()
+
+    expenses = totals_of(categories, "expense")
+    assert home["total"] == expenses["total"] == "-42.00"
+    assert home["categories"] == [{"id": c["id"], "amount": c["total"]} for c in expenses["categories"]]
+
+
+async def test_when_totals_are_asked_for_two_months_then_each_category_sums_its_settled_rows_in_them_biggest_first(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+
+    answer = client.get("/api/categories/totals", params={"month": ["2026-12", "2026-11"]})
+
+    assert answer.status_code == 200
+    expenses = totals_of(answer.json(), "expense")
+    by_id = {c["id"]: c for c in expenses["categories"]}
+    groceries, eating_out = category_id(client, "Groceries"), category_id(client, "Eating out")
+    assert by_id[groceries] == {"id": groceries, "total": "-30.00", "count": 1}
+    assert by_id[eating_out] == {"id": eating_out, "total": "-20.00", "count": 2}
+    order = [c["id"] for c in expenses["categories"]]
+    assert order.index(groceries) < order.index(eating_out)
+    assert [abs(Decimal(c["total"])) for c in expenses["categories"]] == sorted((abs(Decimal(c["total"])) for c in expenses["categories"]), reverse=True)
+    assert Decimal(expenses["total"]) == sum(Decimal(c["total"]) for c in expenses["categories"])
+
+
+def bar(month: str, total: str = "0.00", count: int = 0) -> dict:
+    return {"month": month, "total": total, "count": count}
+
+
+async def test_when_a_category_is_summed_up_for_december_then_its_figures_bars_merchants_and_change_come_from_settled_rows(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+    eating_out = category_id(client, "Eating out")
+
+    answer = client.get(f"/api/categories/{eating_out}/summary", params={"month": "2026-12", "today": "2026-12-05"})
+
+    assert answer.status_code == 200
+    assert answer.json() == {
+        "total": "-12.00",
+        "count": 1,
+        "average": "-12.00",
+        "months": [bar("2026-07"), bar("2026-08"), bar("2026-09"), bar("2026-10"), bar("2026-11", "-8.00", 1), bar("2026-12", "-12.00", 1)],
+        "merchants": [{"name": "t-lunch", "total": "-12.00", "count": 1}],
+        "change": {"month": "2026-12", "amount": "-12.00", "previous_month": "2026-11", "previous_amount": "-8.00"},
+    }
+
+
+async def test_when_a_category_is_summed_up_over_every_month_then_all_its_settled_rows_count_and_the_bars_end_this_month(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+    eating_out = category_id(client, "Eating out")
+
+    summary = client.get(f"/api/categories/{eating_out}/summary", params={"today": "2026-12-05"}).json()
+
+    assert (summary["total"], summary["count"], summary["average"]) == ("-70.00", 3, "-23.33")
+    assert summary["months"][-1]["month"] == "2026-12"
+    assert summary["change"]["month"] == "2026-12"
+
+
+async def test_when_the_category_is_another_readers_or_none_then_its_summary_is_not_found(api, new_user):
+    client, _ = api
+    transport = category_id(client, "Transport")
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    assert client.get(f"/api/categories/{transport}/summary").status_code == 404
+    assert client.get("/api/categories/00000000-0000-0000-0000-000000000000/summary").status_code == 404
+
+
+@pytest.mark.parametrize("params", [{"month": "2026-13"}, {"month": "Dec"}])
+async def test_when_a_summary_month_is_not_a_month_then_it_is_refused(api, params):
+    client, _ = api
+
+    assert client.get(f"/api/categories/{category_id(client, 'Transport')}/summary", params=params).status_code == 422
+
+
+async def test_when_totals_are_asked_for_one_month_then_only_its_rows_count(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+
+    expenses = totals_of(client.get("/api/categories/totals", params={"month": "2026-11"}).json(), "expense")
+
+    eating_out = category_id(client, "Eating out")
+    assert next(c for c in expenses["categories"] if c["id"] == eating_out) == {"id": eating_out, "total": "-8.00", "count": 1}
+    assert category_id(client, "Groceries") not in [c["id"] for c in expenses["categories"]]
+
+
+async def test_when_no_month_is_given_then_every_settled_row_counts(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+
+    expenses = totals_of(client.get("/api/categories/totals").json(), "expense")
+
+    eating_out = category_id(client, "Eating out")
+    assert next(c for c in expenses["categories"] if c["id"] == eating_out) == {"id": eating_out, "total": "-70.00", "count": 3}
+
+
+async def test_when_money_moved_between_his_accounts_then_it_is_under_transfers_and_not_in_spending(api):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+
+    answer = client.get("/api/categories/totals", params={"month": "2026-12"}).json()
+
+    own = category_id(client, "Between my accounts")
+    assert [kind["type"] for kind in answer["types"]] == ["income", "expense", "transfer"]
+    assert totals_of(answer, "transfer")["categories"] == [{"id": own, "total": "-200.00", "count": 1}]
+    assert own not in [c["id"] for c in totals_of(answer, "expense")["categories"]]
+
+
+@pytest.mark.parametrize("month", ["2026-13", "Dec", "2026-1"])
+async def test_when_a_month_is_not_year_dash_month_then_it_is_422(api, month):
+    client, _ = api
+
+    assert client.get("/api/categories/totals", params={"month": month}).status_code == 422
+
+
+async def test_when_another_reader_asks_for_totals_then_they_see_none_of_his_rows(api, new_user):
+    client, plaid = api
+    await spent_in_november_and_december(client, plaid)
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    answer = client.get("/api/categories/totals").json()
+
+    assert [(kind["type"], kind["total"], kind["categories"]) for kind in answer["types"]] == [
+        ("income", "0.00", []), ("expense", "0.00", []), ("transfer", "0.00", []),
+    ]
+
+
+def rows_by_name(client: TestClient) -> dict[str, dict]:
+    return {row["name"]: row for row in client.get("/api/transactions").json()["transactions"]}
+
+
+async def test_when_a_rule_is_previewed_then_it_says_how_many_rows_will_move_and_moves_none(api):
+    client, _ = api
+    link_first_platypus(client)
+    draft = {"field": "description", "match": "contains", "value": "uber", "category_id": category_id(client, "Groceries")}
+
+    preview = client.post("/api/category-rules/preview", json=draft)
+
+    assert (preview.status_code, preview.json()) == (200, {"moves": 1})
+    assert rows_by_name(client)["Uber 063015 SF**POOL**"]["category"]["name"] == "Transport"
+    assert client.get("/api/category-rules").json() == {"rules": []}
+
+
+async def test_when_a_rule_is_saved_then_every_row_it_matches_moves_except_a_hand_pick(api):
+    client, _ = api
+    link_first_platypus(client)
+    payroll = rows_by_name(client)["Payroll"]
+    client.patch(f"/api/transactions/{payroll['id']}", json={"category_id": category_id(client, "Paycheck")})
+
+    saved = client.post("/api/category-rules", json={"field": "merchant", "match": "is", "value": " UBER ", "category_id": category_id(client, "Groceries")})
+
+    assert saved.status_code == 201
+    assert saved.json()["moved"] == 1
+    assert saved.json()["rule"] | {"id": None} == {
+        "id": None, "field": "merchant", "match": "is", "value": "UBER", "category_id": category_id(client, "Groceries"), "clashes_with": [],
+    }
+    rows = rows_by_name(client)
+    assert (rows["Uber 063015 SF**POOL**"]["category"]["name"], rows["Uber 063015 SF**POOL**"]["category_set_by"]) == ("Groceries", "rule")
+    assert (rows["Payroll"]["category"]["name"], rows["Payroll"]["category_set_by"]) == ("Paycheck", "you")
+
+
+async def test_when_a_rule_is_deleted_then_its_rows_go_back_to_plaid(api):
+    client, _ = api
+    link_first_platypus(client)
+    rule = client.post("/api/category-rules", json={"field": "description", "match": "contains", "value": "uber", "category_id": category_id(client, "Groceries")}).json()["rule"]
+
+    deleted = client.delete(f"/api/category-rules/{rule['id']}")
+
+    assert (deleted.status_code, deleted.json()) == (200, {"moved": 1})
+    uber = rows_by_name(client)["Uber 063015 SF**POOL**"]
+    assert (uber["category"]["name"], uber["category_set_by"]) == ("Transport", "plaid")
+
+
+async def test_when_two_rules_match_then_the_first_wins_both_are_marked_and_reordering_swaps_them(api):
+    client, _ = api
+    link_first_platypus(client)
+    first = client.post("/api/category-rules", json={"field": "description", "match": "contains", "value": "uber", "category_id": category_id(client, "Groceries")}).json()["rule"]
+    second = client.post("/api/category-rules", json={"field": "merchant", "match": "is", "value": "uber", "category_id": category_id(client, "Eating out")}).json()["rule"]
+
+    rows = rows_by_name(client)
+    assert (rows["Uber 063015 SF**POOL**"]["category"]["name"], rows["Uber 063015 SF**POOL**"]["rule_clash"]) == ("Groceries", [first["id"], second["id"]])
+    assert (rows["Payroll"]["category"]["name"], rows["Payroll"]["rule_clash"]) == ("Eating out", [])
+    rules = client.get("/api/category-rules").json()["rules"]
+    assert [(rule["id"], rule["clashes_with"]) for rule in rules] == [(first["id"], [second["id"]]), (second["id"], [first["id"]])]
+
+    moved = client.patch(f"/api/category-rules/{second['id']}", json={"position": 0})
+
+    assert moved.json()["moved"] == 1
+    assert [rule["id"] for rule in client.get("/api/category-rules").json()["rules"]] == [second["id"], first["id"]]
+    assert rows_by_name(client)["Uber 063015 SF**POOL**"]["category"]["name"] == "Eating out"
+
+
+async def test_when_a_rule_is_edited_then_rows_follow_and_a_preview_of_the_edit_counts_them_first(api):
+    client, _ = api
+    link_first_platypus(client)
+    rule = client.post("/api/category-rules", json={"field": "description", "match": "contains", "value": "uber", "category_id": category_id(client, "Groceries")}).json()["rule"]
+    edit = {"field": "description", "match": "contains", "value": "lyft", "category_id": category_id(client, "Groceries")}
+
+    preview = client.post("/api/category-rules/preview", json={**edit, "id": rule["id"]})
+    edited = client.patch(f"/api/category-rules/{rule['id']}", json=edit)
+
+    assert preview.json() == {"moves": 1}
+    assert (edited.status_code, edited.json()["moved"], edited.json()["rule"]["value"]) == (200, 1, "lyft")
+    assert rows_by_name(client)["Uber 063015 SF**POOL**"]["category_set_by"] == "plaid"
+
+
+async def test_when_a_rule_is_another_readers_or_points_somewhere_it_cannot_then_it_is_refused(api, new_user):
+    client, _ = api
+    link_first_platypus(client)
+    groceries = category_id(client, "Groceries")
+    rule = client.post("/api/category-rules", json={"field": "description", "match": "contains", "value": "uber", "category_id": groceries}).json()["rule"]
+    client.patch(f"/api/categories/{groceries}", json={"archived": True})
+    archived = client.post("/api/category-rules", json={"field": "description", "match": "is", "value": "x", "category_id": groceries})
+    blank = client.post("/api/category-rules", json={"field": "description", "match": "is", "value": "  ", "category_id": category_id(client, "Rent and utilities")})
+    amount = client.post("/api/category-rules", json={"field": "amount", "match": "is", "value": "5", "category_id": category_id(client, "Rent and utilities")})
+    stranger = await new_user()
+    client.app.dependency_overrides[get_current_user] = lambda: stranger  # type: ignore[attr-defined]
+
+    assert (archived.status_code, blank.status_code, amount.status_code) == (422, 422, 422)
+    assert client.patch(f"/api/category-rules/{rule['id']}", json={"position": 0}).status_code == 404
+    assert client.delete(f"/api/category-rules/{rule['id']}").status_code == 404
+    assert client.post("/api/category-rules", json={"field": "description", "match": "is", "value": "x", "category_id": groceries}).status_code == 404
+    assert client.get("/api/category-rules").json() == {"rules": []}
+
+
+async def test_when_a_rule_exists_then_the_next_row_a_sync_brings_arrives_filed_by_it(api):
+    client, plaid = api
+    link_first_platypus(client)
+    account_id = (await plaid.get_balances("access-for-public-sandbox-1"))[0]["account_id"]
+    rule = client.post("/api/category-rules", json={"field": "description", "match": "contains", "value": "taptap", "category_id": category_id(client, "Other")}).json()["rule"]
+    plaid.queue_sync_page(
+        SyncPage(
+            added=[
+                plaid_transaction(
+                    "t-taptap", account_id=account_id, amount=50, date="2026-12-04", name="PMNT SENT 12/04 TAPTAP SEND", merchant_name=None,
+                    personal_finance_category={"primary": "TRANSFER_OUT", "detailed": "TRANSFER_OUT_WIRE"},
+                )
+            ],
+            modified=[], removed_ids=[], accounts=[], next_cursor="c2", has_more=False, update_status="HISTORICAL_UPDATE_COMPLETE",
+        )
+    )
+    client.patch(f"/api/category-rules/{rule['id']}", json={"category_id": category_id(client, "Health")})
+
+    client.post("/api/bank-links/sync")
+
+    taptap = rows_by_name(client)["PMNT SENT 12/04 TAPTAP SEND"]
+    assert (taptap["category"]["name"], taptap["category_set_by"]) == ("Health", "rule")

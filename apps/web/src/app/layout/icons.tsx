@@ -56,6 +56,13 @@ export const BillsIcon = () => (
   </Icon>
 )
 
+export const CategoriesIcon = () => (
+  <Icon>
+    <path d="M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v6H4z" />
+    <path d="M16.5 14v6M13.5 17h6" />
+  </Icon>
+)
+
 export const RefreshIcon = () => (
   <Icon>
     <path d="M20 12a8 8 0 1 1-2.3-5.6" />

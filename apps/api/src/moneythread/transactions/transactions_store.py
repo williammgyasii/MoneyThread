@@ -1,13 +1,19 @@
+import datetime as dt
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Connection, Row, Select, Subquery, and_, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, Connection, Date, Row, Select, Subquery, and_, bindparam, cast, func, literal_column, or_, select, tuple_, update
 
-from moneythread.platform.tables import accounts, bank_links, transactions
+from moneythread.categories.models import Filing, RowToFile
+from moneythread.platform.tables import accounts, bank_links, categories, transactions
 from moneythread.transactions.models import (
     OWN_TRANSFERS,
     CategoryCount,
+    CategoryTotal,
     Direction,
+    FiledCategory,
     FilterAccount,
+    MerchantTotal,
+    MonthTotal,
     TransactionCursor,
     TransactionDetail,
     TransactionFacets,
@@ -45,7 +51,7 @@ def list_page(connection: Connection, user_id: UUID, query: TransactionQuery) ->
     if len(rows) > query.page_size:
         last = shown[-1]
         next_cursor = TransactionCursor(query.sort, query.descending, last.sort_value, last.id)
-    views = [TransactionView(**{k: v for k, v in row._mapping.items() if k != "sort_value"}) for row in shown]
+    views = [_view({k: v for k, v in row._mapping.items() if k != "sort_value"}) for row in shown]
     return TransactionsPage(transactions=views, total=total, next_cursor=next_cursor)
 
 
@@ -56,8 +62,6 @@ def get_detail(connection: Connection, user_id: UUID, transaction_id: UUID) -> T
         *_view_columns(balances),
         accounts.c.type.label("account_type"),
         accounts.c.subtype.label("account_subtype"),
-        transactions.c.datetime,
-        transactions.c.authorized_datetime,
         transactions.c.website,
         transactions.c.category_confidence,
         transactions.c.original_description,
@@ -74,8 +78,93 @@ def get_detail(connection: Connection, user_id: UUID, transaction_id: UUID) -> T
     if row is None:
         return None
     values = dict(row._mapping)
-    view = TransactionView(**{field: values.pop(field) for field in TransactionView.__dataclass_fields__ if field != "counterpart"})
+    shown = [*FILED_FIELDS, *(field for field in TransactionView.__dataclass_fields__ if field not in ("counterpart", "filed"))]
+    view = _view({column: values.pop(column) for column in shown})
     return TransactionDetail(row=view, **values)
+
+
+def list_rows_to_file(connection: Connection, user_id: UUID) -> list[RowToFile]:
+    """Every row of the user's that filing may move: all but the ones they filed themselves."""
+    statement = _joined(
+        select(
+            transactions.c.id,
+            transactions.c.name,
+            transactions.c.merchant_name,
+            transactions.c.category,
+            transactions.c.category_detailed,
+            transactions.c.category_id,
+            transactions.c.category_set_by.label("set_by"),
+            transactions.c.rule_clash,
+        )
+    ).where(
+        bank_links.c.user_id == user_id,
+        or_(transactions.c.category_set_by.is_distinct_from("you"), transactions.c.category_id.is_(None)),
+    )
+    return [RowToFile(**{**row._mapping, "rule_clash": _ids(row.rule_clash)}) for row in connection.execute(statement)]
+
+
+def clash_sets(connection: Connection, user_id: UUID) -> list[tuple[UUID, ...]]:
+    """Each distinct set of rules that matched one of the reader's rows together."""
+    statement = (
+        select(transactions.c.rule_clash)
+        .distinct()
+        .join(accounts, accounts.c.id == transactions.c.account_id)
+        .join(bank_links, bank_links.c.id == accounts.c.bank_link_id)
+        .where(bank_links.c.user_id == user_id, transactions.c.rule_clash.is_not(None))
+    )
+    return [tuple(clash) for clash in connection.execute(statement).scalars()]
+
+
+def save_filings(connection: Connection, filings: dict[UUID, Filing]) -> None:
+    """Leaves `updated_at` alone: that says when Plaid last changed the row."""
+    if not filings:
+        return
+    statement = (
+        update(transactions)
+        .where(transactions.c.id == bindparam("row_id"))
+        .values(
+            category_id=bindparam("filed_in"),
+            category_set_by=bindparam("filed_by"),
+            rule_clash=bindparam("clash"),
+        )
+    )
+    # In id order, so two refiles of the same rows take their locks in the same order.
+    connection.execute(
+        statement,
+        [
+            {
+                "row_id": row_id,
+                "filed_in": filing.category_id,
+                "filed_by": filing.set_by,
+                "clash": None if filing.rule_clash is None else list(filing.rule_clash),
+            }
+            for row_id, filing in sorted(filings.items())
+        ],
+    )
+
+
+def pick_category(connection: Connection, user_id: UUID, transaction_id: UUID, category_id: UUID | None) -> bool:
+    """The reader files the row themselves; None hands it back to their rules and Plaid. False when it isn't theirs."""
+    theirs = _joined(select(transactions.c.id)).where(bank_links.c.user_id == user_id, transactions.c.id == transaction_id)
+    statement = (
+        update(transactions)
+        .where(transactions.c.id.in_(theirs.scalar_subquery()))
+        .values(category_id=category_id, category_set_by=None if category_id is None else "you", rule_clash=None)
+    )
+    return connection.execute(statement).rowcount == 1
+
+
+FILED_FIELDS = {f"filed_{field}": field for field in FiledCategory.__dataclass_fields__}
+
+
+def _view(values: dict) -> TransactionView:
+    filed = {field: values.pop(column) for column, field in FILED_FIELDS.items()}
+    category = None if filed["id"] is None else FiledCategory(**filed)
+    return TransactionView(**{**values, "filed": category, "rule_clash": _ids(values["rule_clash"])})
+
+
+def _ids(stored: list[UUID] | None) -> tuple[UUID, ...] | None:
+    return None if stored is None else tuple(stored)
 
 
 def _view_columns(balances: Subquery) -> list[ColumnElement]:
@@ -102,6 +191,15 @@ def _view_columns(balances: Subquery) -> list[ColumnElement]:
         transactions.c.payment_channel,
         balances.c.balance_after,
         transactions.c.first_seen_at,
+        transactions.c.datetime,
+        transactions.c.authorized_datetime,
+        categories.c.id.label("filed_id"),
+        categories.c.name.label("filed_name"),
+        categories.c.type.label("filed_type"),
+        categories.c.color.label("filed_color"),
+        categories.c.icon.label("filed_icon"),
+        transactions.c.category_set_by,
+        transactions.c.rule_clash,
     ]
 
 
@@ -190,8 +288,11 @@ def _sort_key(sort: TransactionSort) -> ColumnElement:
 
 
 def _joined(statement: Select) -> Select:
-    return statement.select_from(transactions).join(accounts, transactions.c.account_id == accounts.c.id).join(
-        bank_links, accounts.c.bank_link_id == bank_links.c.id
+    return (
+        statement.select_from(transactions)
+        .join(accounts, transactions.c.account_id == accounts.c.id)
+        .join(bank_links, accounts.c.bank_link_id == bank_links.c.id)
+        .outerjoin(categories, transactions.c.category_id == categories.c.id)
     )
 
 
@@ -206,25 +307,25 @@ def _matching(user_id: UUID, query: TransactionQuery) -> list[ColumnElement[bool
         )
     if query.account_ids:
         conditions.append(transactions.c.account_id.in_(query.account_ids))
-    if query.categories:
-        conditions.append(transactions.c.category.in_(query.categories))
+    if query.category_ids:
+        conditions.append(transactions.c.category_id.in_(query.category_ids))
     if query.direction is Direction.IN:
         conditions.append(transactions.c.amount > 0)
     if query.direction is Direction.OUT:
         conditions.append(transactions.c.amount < 0)
     if query.pending is not None:
         conditions.append(transactions.c.pending.is_(query.pending))
-    if query.since is not None:
-        conditions.append(transactions.c.date >= query.since)
-    if query.until is not None:
-        conditions.append(transactions.c.date <= query.until)
+    conditions.extend(_in_months(query.months))
     if query.hide_own_transfers:
         detailed = transactions.c.category_detailed
-        conditions.append(or_(detailed.is_(None), detailed.not_in(OWN_TRANSFERS)))
+        # A row not filed yet (between a sync and its refile) falls back to Plaid's own-transfer codes.
+        not_plaids_transfer = or_(transactions.c.category_id.is_not(None), detailed.is_(None), detailed.not_in(OWN_TRANSFERS))
+        conditions.append(and_(categories.c.type.is_distinct_from("transfer"), not_plaids_transfer))
     return conditions
 
 
-def list_facets(connection: Connection, user_id: UUID) -> TransactionFacets:
+def list_facets(connection: Connection, user_id: UUID, months: tuple[dt.date, ...]) -> TransactionFacets:
+    """Every account, and each category with how many rows it holds in `months` (none: every month)."""
     account_rows = connection.execute(
         select(
             accounts.c.id,
@@ -243,12 +344,72 @@ def list_facets(connection: Connection, user_id: UUID) -> TransactionFacets:
     # Not "count": a row is a tuple, and tuples already have a count().
     uses = func.count().label("uses")
     category_rows = connection.execute(
-        _joined(select(transactions.c.category, uses))
-        .where(bank_links.c.user_id == user_id, transactions.c.category.is_not(None))
-        .group_by(transactions.c.category)
-        .order_by(uses.desc(), transactions.c.category)
+        _joined(select(transactions.c.category_id, uses))
+        .where(bank_links.c.user_id == user_id, transactions.c.category_id.is_not(None), *_in_months(months))
+        .group_by(transactions.c.category_id)
+        .order_by(uses.desc(), transactions.c.category_id)
     )
     return TransactionFacets(
         accounts=[FilterAccount(**row._mapping) for row in account_rows],
-        categories=[CategoryCount(row.category, row.uses) for row in category_rows],
+        categories=[CategoryCount(row.category_id, row.uses) for row in category_rows],
     )
+
+
+def totals_by_category(connection: Connection, user_id: UUID, months: tuple[dt.date, ...]) -> list[CategoryTotal]:
+    """Settled rows per category they are filed in, in the months starting on `months` (every row when empty),
+    biggest first. A pending charge can still change or vanish, so it doesn't count yet."""
+    total = func.sum(transactions.c.amount)
+    statement = (
+        _joined(select(categories.c.id, categories.c.type, total, func.count()))
+        .where(bank_links.c.user_id == user_id, transactions.c.pending.is_(False), categories.c.id.is_not(None), *_in_months(months))
+        .group_by(categories.c.id, categories.c.type)
+        .order_by(func.abs(total).desc(), categories.c.position)
+    )
+    return [CategoryTotal(category_id=row[0], type=row[1], total=row[2], count=row[3]) for row in connection.execute(statement)]
+
+
+def category_by_month(connection: Connection, user_id: UUID, category_id: UUID, months: tuple[dt.date, ...]) -> list[MonthTotal]:
+    """One category's settled rows per month, in the months starting on `months` (every month when empty), oldest first."""
+    # A literal, not a parameter: Postgres must see the same expression in SELECT and GROUP BY.
+    month = cast(func.date_trunc(literal_column("'month'"), transactions.c.date), Date)
+    statement = (
+        _joined(select(month, func.sum(transactions.c.amount), func.count()))
+        .where(*_settled_in(user_id, category_id, months))
+        .group_by(month)
+        .order_by(month)
+    )
+    return [MonthTotal(month=row[0], total=row[1], count=row[2]) for row in connection.execute(statement)]
+
+
+def top_merchants(connection: Connection, user_id: UUID, category_id: UUID, months: tuple[dt.date, ...], *, keep: int) -> list[MerchantTotal]:
+    """The `keep` merchants a category's settled rows add up to most, as the table names a row (merchant, else the
+    bank's description); the same name in another case is the same merchant."""
+    total = func.sum(transactions.c.amount)
+    statement = (
+        _joined(select(func.max(func.coalesce(transactions.c.merchant_name, transactions.c.name)), total, func.count()))
+        .where(*_settled_in(user_id, category_id, months))
+        .group_by(SHOWN_NAME)
+        .order_by(func.abs(total).desc(), SHOWN_NAME)
+        .limit(keep)
+    )
+    return [MerchantTotal(name=row[0], total=row[1], count=row[2]) for row in connection.execute(statement)]
+
+
+def _settled_in(user_id: UUID, category_id: UUID, months: tuple[dt.date, ...]) -> list[ColumnElement[bool]]:
+    return [
+        bank_links.c.user_id == user_id,
+        transactions.c.category_id == category_id,
+        transactions.c.pending.is_(False),
+        *_in_months(months),
+    ]
+
+
+def _in_months(months: tuple[dt.date, ...]) -> list[ColumnElement[bool]]:
+    """Rows dated in any of the months starting on `months`; no condition when there are none."""
+    if not months:
+        return []
+    return [or_(*(and_(transactions.c.date >= month, transactions.c.date < _month_after(month)) for month in months))]
+
+
+def _month_after(month: dt.date) -> dt.date:
+    return dt.date(month.year + month.month // 12, month.month % 12 + 1, 1)

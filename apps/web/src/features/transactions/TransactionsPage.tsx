@@ -1,8 +1,14 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
+import { ListFilter } from 'lucide-react'
 import { useShell } from '@/app/layout/useShell'
 import { Skeleton } from '@/components/ui/skeleton'
-import { muted, pageTitle, panel, quietButton } from '@/lib/ui'
-import { useGetTransactionsInfiniteQuery } from './api'
+import { RuleOffer } from '@/features/categories/RuleOffer'
+import { RulesPanel } from '@/features/categories/RulesPanel'
+import type { FiledCategory } from '@/features/categories/schemas'
+import { menuButton, muted, notice, pageTitle, panel, quietButton } from '@/lib/ui'
+import { useGetTransactionsInfiniteQuery, usePickCategoryMutation } from './api'
+import { useColumnChoice } from './columnChoice'
+import { ColumnsMenu } from './ColumnsMenu'
 import { FilterBar } from './FilterBar'
 import { hasFilters, NO_FILTERS } from './filters'
 import { LoadMore } from './LoadMore'
@@ -10,7 +16,6 @@ import type { Transaction } from './schemas'
 import { TransactionSearch } from './TransactionSearch'
 import { TransactionSheet } from './TransactionSheet'
 import { TransactionsTable } from './TransactionsTable'
-import { useLastVisit } from './useLastVisit'
 import { useTransactionsView } from './useTransactionsView'
 
 const NO_ROWS: Transaction[] = []
@@ -38,20 +43,53 @@ export function TransactionsPage() {
   const transactions = useMemo(() => data?.pages.flatMap((page) => page.transactions) ?? NO_ROWS, [data])
   const total = data?.pages.at(-1)?.total ?? 0
   const filtered = hasFilters(view.filters)
-  const lastVisit = useLastVisit(data !== undefined)
+  const [columns, showColumn] = useColumnChoice()
+  const [pickCategory] = usePickCategoryMutation()
+  const [pickFailed, setPickFailed] = useState<string | null>(null)
+  const [offer, setOffer] = useState<{ row: Transaction; category: FiledCategory } | null>(null)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const onPick = useCallback(
+    (transaction: Transaction, category: FiledCategory | null) => {
+      setPickFailed(null)
+      setOffer(null)
+      pickCategory({ id: transaction.id, category })
+        .unwrap()
+        .then(() => category && setOffer({ row: transaction, category }))
+        .catch(() => {
+          const name = transaction.merchant_name ?? transaction.name
+          const before = transaction.category ? ` It's back to ${transaction.category.name}.` : ''
+          setPickFailed(`Couldn't save the category for ${name}.${before}`)
+        })
+    },
+    [pickCategory],
+  )
 
   return (
     <>
       <h1 className={pageTitle}>Transactions</h1>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <TransactionSearch q={view.q} onSearch={(q) => changeView({ q }, { replace: true })} />
-        {data && (
-          <p aria-live="polite" className={`${muted} ${stale ? 'opacity-50' : ''}`}>
-            {countLabel(transactions.length, total)}
-          </p>
-        )}
+        <div className="flex items-center gap-3">
+          {data && (
+            <p aria-live="polite" className={`${muted} ${stale ? 'opacity-50' : ''}`}>
+              {countLabel(transactions.length, total)}
+            </p>
+          )}
+          <button type="button" className={menuButton} onClick={() => setRulesOpen(true)}>
+            <ListFilter aria-hidden className="size-3.5 text-ink-muted" />
+            Rules
+          </button>
+          <ColumnsMenu choice={columns} onShow={showColumn} />
+        </div>
       </div>
       <FilterBar filters={view.filters} onChange={(filters) => changeView({ filters })} />
+      {pickFailed && (
+        <p role="alert" className={`${notice} mb-4`}>
+          {pickFailed}
+        </p>
+      )}
+      <RulesPanel open={rulesOpen} onOpenChange={setRulesOpen} />
+      {offer && <RuleOffer key={offer.row.id} row={offer.row} category={offer.category} onClose={() => setOffer(null)} />}
       <section
         aria-label="Transaction list"
         aria-busy={stale}
@@ -82,7 +120,8 @@ export function TransactionsPage() {
               view={view}
               onSort={(order) => changeView(order)}
               onOpen={openTransaction}
-              lastVisit={lastVisit ?? null}
+              onPick={onPick}
+              columns={columns}
             />
             <LoadMore
               hasMore={hasNextPage && !stale}
@@ -99,6 +138,7 @@ export function TransactionsPage() {
         onClose={closeTransaction}
         onOpen={openTransaction}
         bankLinks={ledger.bank_links}
+        onPick={onPick}
       />
     </>
   )

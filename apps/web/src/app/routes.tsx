@@ -2,6 +2,7 @@ import { Navigate, type RouteObject } from 'react-router'
 import { AppShell } from '@/app/layout/AppShell'
 import { HomeLayout } from '@/app/layout/HomeLayout'
 import { AccountsPage } from '@/features/accounts/AccountsPage'
+import { CategoriesPage } from '@/features/categories/CategoriesPage'
 import { BillsPage } from '@/features/planning/BillsPage'
 import { DashboardPage } from '@/features/home/DashboardPage'
 import { NetWorthPage } from '@/features/home/NetWorthPage'
@@ -23,6 +24,7 @@ export const routes: RouteObject[] = [
       },
       { path: 'accounts', element: <AccountsPage /> },
       { path: 'transactions', element: <TransactionsPage /> },
+      { path: 'categories', element: <CategoriesPage /> },
       { path: 'recurring', element: <RecurringPage /> },
       { path: 'bills', element: <BillsPage /> },
       { path: '*', element: <Navigate to="/" replace /> },

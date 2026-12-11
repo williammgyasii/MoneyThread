@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).parents[1] / "src" / "moneythread"
-AREAS = ["accounts", "banks", "health", "home", "planning", "transactions"]
+AREAS = ["accounts", "banks", "categories", "health", "home", "planning", "transactions"]
 
 # Each place one area reads or writes another's tables, and why. Adding a line is a design decision.
 CROSS_AREA_STORES = {
@@ -14,6 +14,12 @@ CROSS_AREA_STORES = {
     ("banks.syncing", "home.snapshots_store"): "a sync keeps today's balances for the net worth history",
     ("banks.syncing", "planning.liabilities_store"): "a sync writes the bank's bills",
     ("banks.syncing", "planning.recurring_store"): "a sync writes the bank's recurring payments",
+    ("categories.picking", "transactions.transactions_store"): "the reader files a row in one of their categories",
+    ("categories.refiling", "transactions.transactions_store"): "filing reads each row's Plaid codes and writes its category",
+    ("categories.ruling", "transactions.transactions_store"): "the Rules list reads which rules matched the same rows",
+    ("categories.summary", "transactions.transactions_store"): "a category, opened, adds up its rows by month and merchant",
+    ("categories.totals", "transactions.transactions_store"): "the Categories page adds up the rows filed in each category",
+    ("home.spending", "transactions.transactions_store"): "Home's spending card adds up the same totals as the Categories page",
     ("home.calendar", "planning.liabilities_store"): "the calendar shows when bills are due",
     ("home.calendar", "planning.recurring_store"): "the calendar shows when recurring payments land",
     ("home.dashboard", "accounts.accounts_store"): "net worth adds up the accounts' balances",

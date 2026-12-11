@@ -1,27 +1,40 @@
 import { lazy, Suspense } from 'react'
+import { Link } from 'react-router'
+import { useGetCategoriesQuery } from '@/features/categories/api'
+import { categoriesById } from '@/features/categories/schemas'
 import { useGetSpendingQuery } from '@/features/home/api'
-import { categoryLook } from '@/lib/categories'
 import { formatMonthName } from '@/lib/dates'
 import { formatBalance } from '@/lib/money'
-import { money, muted, panelTitle, figure, tile } from '@/lib/ui'
+import { money, muted, panelTitle, figure, quietButton, tile } from '@/lib/ui'
 
 const SpendingDonut = lazy(() => import('./charts').then((charts) => ({ default: charts.SpendingDonut })))
 
+/** Money out reads as spent; a category its refunds outweighed reads below zero. */
 function spent(amount: string): string {
-  return formatBalance(amount.replace(/^-/, ''), 'USD')
+  return formatBalance(String(-Number(amount)), 'USD')
 }
 
-/** This month's money out as a ring by category, the total in its middle. */
+const REST = { name: 'Everything else', color: '#a8a29e' }
+
+/** This month's expenses as a ring by his category, net of refunds, the total in its middle; the same totals as the
+ * Categories page. */
 export function SpendingCard({ today, className }: { today: string; className: string }) {
   const { data, isError } = useGetSpendingQuery(today)
-  const slices = (data?.categories ?? []).map((c) => {
-    const look = categoryLook(c.category)
-    return { name: look?.label ?? c.category, value: Math.abs(Number(c.amount)), color: look?.color ?? '', amount: c.amount }
+  const { data: categories } = useGetCategoriesQuery()
+  const named = categoriesById(categories)
+  const slices = (data?.categories ?? []).map(({ id, amount }) => {
+    const category = id === null ? REST : (named.get(id) ?? { name: 'A category', color: REST.color })
+    return { key: id ?? 'rest', name: category.name, value: Math.max(0, -Number(amount)), color: category.color, amount }
   })
 
   return (
     <section aria-label="Spending" className={`${tile} ${className}`}>
-      <h2 className={panelTitle}>Spending{data && ` in ${formatMonthName(data.month)}`}</h2>
+      <div className="flex items-start justify-between">
+        <h2 className={panelTitle}>Spending{data && ` in ${formatMonthName(data.month)}`}</h2>
+        <Link to="/categories" className={quietButton}>
+          By category
+        </Link>
+      </div>
       {isError && <p className={muted}>Couldn't load your spending. Press Refresh to try again.</p>}
       {data && slices.length === 0 && <p className={muted}>Nothing spent yet this month.</p>}
       {data && slices.length > 0 && (
@@ -39,7 +52,7 @@ export function SpendingCard({ today, className }: { today: string; className: s
           </div>
           <ul aria-label="Spending by category" className="grid w-full min-w-0 gap-1.5 text-[13px]">
             {slices.map((slice) => (
-              <li key={slice.name} className="flex items-center justify-between gap-3">
+              <li key={slice.key} className="flex items-center justify-between gap-3">
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: slice.color }} />
                   <span className="truncate">{slice.name}</span>

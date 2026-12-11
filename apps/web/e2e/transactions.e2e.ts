@@ -17,6 +17,11 @@ function rows(page: Page) {
   return table(page).locator('tbody tr')
 }
 
+// The description, not the row's middle: the middle can be the Category cell, which opens the picker instead.
+async function openFirstRow(page: Page) {
+  await rows(page).first().locator('td').nth(1).click()
+}
+
 function header(page: Page, name: string) {
   return table(page).getByRole('columnheader', { name: new RegExp(`^${name}`) })
 }
@@ -137,12 +142,13 @@ test('WHEN on a phone THEN the table fits the screen, the account gives way and 
   expect(overflow).toBeLessThanOrEqual(0)
 })
 
-test('WHEN Transactions opens THEN every date carries its year', async ({ page }) => {
+test('WHEN Transactions opens THEN every date carries its year, and the bank\'s time follows it when there is one', async ({ page }) => {
   await page.goto('/transactions')
   await expect(rows(page)).toHaveCount(50)
 
   const dates = await (await cells(page, 'Date')).allTextContents()
-  expect(dates.every((date) => /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(date))).toBe(true)
+  const dateThenTime = /^[A-Z][a-z]{2} \d{1,2}, \d{4}(([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d{2}\s?[AP]M)?$/
+  expect(dates.filter((date) => !dateThenTime.test(date))).toEqual([])
 })
 
 test('WHEN rows are pending THEN each says so in amber and has no balance yet; settled ones have one', async ({ page }, info) => {
@@ -206,7 +212,7 @@ test('WHEN you pick Money out THEN only money out shows, a chip names it, and re
 
   const out = page.waitForResponse((response) => isTransactionsPage(response, 'direction=out'))
   await page.getByRole('button', { name: 'Type' }).click()
-  await page.getByRole('group', { name: 'Money' }).getByRole('button', { name: 'Money out' }).click()
+  await page.getByRole('menu').getByRole('menuitemradio', { name: 'Money out' }).click()
   const outPage = (await (await out).json()) as Page50
   await page.keyboard.press('Escape')
 
@@ -228,8 +234,8 @@ test('WHEN you pick an account THEN every row is from it', async ({ page }, info
   await expect(rows(page)).toHaveCount(50)
 
   const filtered = page.waitForResponse((response) => isTransactionsPage(response, 'account='))
-  await page.getByRole('button', { name: 'Account' }).click()
-  await page.getByRole('checkbox').first().click()
+  await page.getByRole('button', { name: 'Account', exact: true }).click()
+  await page.getByRole('menu').getByRole('menuitemcheckbox').first().click()
   await filtered
   await page.keyboard.press('Escape')
 
@@ -245,7 +251,7 @@ test('WHEN you click a row THEN its sheet opens with the address naming it, and 
   const name = await firstDescription(page)
 
   const detail = page.waitForResponse((response) => /\/api\/transactions\/[0-9a-f-]{36}$/.test(new URL(response.url()).pathname))
-  await rows(page).first().click()
+  await openFirstRow(page)
   expect((await detail).status()).toBe(200)
 
   const sheet = page.getByRole('dialog', { name })
@@ -265,7 +271,7 @@ test('WHEN a settled row opens THEN its balance before, less what it took, is it
   await page.goto('/transactions?pending=false')
   await expect(rows(page)).toHaveCount(50)
 
-  await rows(page).first().click()
+  await openFirstRow(page)
   const balance = page.getByRole('dialog').getByRole('group', { name: 'Balance' })
   await expect(balance).toBeVisible()
   const [before, after] = (await balance.locator('dd').allTextContents()).map(money)
@@ -276,7 +282,7 @@ test('WHEN a settled row opens THEN its balance before, less what it took, is it
 test('WHEN you go Back from an open sheet THEN it closes and the list stays', async ({ page }) => {
   await page.goto('/transactions')
   await expect(rows(page)).toHaveCount(50)
-  await rows(page).first().click()
+  await openFirstRow(page)
   await expect(page.getByRole('dialog')).toBeVisible()
 
   await page.goBack()
@@ -286,14 +292,16 @@ test('WHEN you go Back from an open sheet THEN it closes and the list stays', as
   await expect(rows(page)).toHaveCount(50)
 })
 
-test('WHEN money moved between your own accounts THEN the row says where, and its sheet opens the other side', async ({ page }) => {
-  await page.goto('/transactions?category=TRANSFER_OUT')
+test('WHEN money moved between your own accounts THEN the row says where, and its sheet opens the other side', async ({ page, request }) => {
+  const listed = (await (await request.get('/api/categories')).json()) as { types: { categories: { id: string; name: string }[] }[] }
+  const own = listed.types.flatMap((kind) => kind.categories).find((c) => c.name === 'Between my accounts')!
+  await page.goto(`/transactions?category=${own.id}`)
   await expect(rows(page).first()).toBeVisible()
 
   const moved = rows(page).filter({ hasText: /To .+/ }).first()
   await expect(moved).toBeVisible()
   const label = (await moved.getByText(/^To /).first().textContent())!
-  await moved.click()
+  await moved.getByText(/^To /).first().click()
   const sheet = page.getByRole('dialog')
   await expect(sheet.getByRole('group', { name: 'Transfer' })).toHaveText(new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   const firstUrl = page.url()

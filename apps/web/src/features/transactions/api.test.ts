@@ -10,8 +10,17 @@ const uber = {
   merchant_name: 'Uber',
   amount: '-5.40',
   iso_currency_code: 'USD',
-  category: 'TRANSPORTATION',
-  category_detailed: null,
+  category: {
+    id: 'c-taxis',
+    name: 'Taxis and ride shares',
+    type: 'expense',
+    color: '#7c6cf0',
+    icon: 'car',
+  },
+  category_set_by: 'plaid',
+  rule_clash: [],
+  plaid_category: 'TRANSPORTATION',
+  plaid_category_detailed: null,
   pending: false,
   logo_url: null,
   payment_channel: 'online',
@@ -19,6 +28,7 @@ const uber = {
   account: { id: 'a-1', name: 'Plaid Credit Card', mask: '3333' },
   bank: { id: 'bl-1', name: 'First Platypus Bank', logo_url: null, primary_color: '#1f8ad1' },
   first_seen_at: null,
+  time: '2026-11-30T14:12:00+00:00',
   counterpart: null,
 }
 

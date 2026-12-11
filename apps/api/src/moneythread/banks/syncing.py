@@ -18,6 +18,7 @@ from moneythread.banks.models import (
 )
 from moneythread.banks.plaid_client import PlaidError
 from moneythread.banks.ports import Cipher, Plaid
+from moneythread.categories.refiling import refile
 from moneythread.home import snapshots_store
 from moneythread.planning import liabilities_store, recurring_store
 from moneythread.planning.liabilities import to_liability_records
@@ -147,6 +148,8 @@ async def sync_bank_link(
             bank_links_store.save_plaid_checked_at(connection, link.id, details.plaid_checked_at)
 
     await database.run(save)
+    # Its own transaction, after the bank's: refiling locks every row the reader has, across all their banks.
+    await database.run(lambda connection: refile(connection, link.user_id))
     summary = SyncSummary(accounts=len(changes.accounts), upserted=len(changes.upserts), removed=len(changes.removed_ids))
     return BankSync(summary=summary, unavailable=details.unavailable)
 

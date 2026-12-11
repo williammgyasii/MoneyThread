@@ -30,26 +30,6 @@ def monthly_totals(
     return {row[0]: (row[1], row[2]) for row in connection.execute(statement)}
 
 
-def spending_by_category(
-    connection: Connection, user_id: UUID, start: dt.date, end: dt.date, *, leave_out: frozenset[str]
-) -> list[tuple[str | None, Decimal]]:
-    """Settled money out from `start` to before `end`, per Plaid primary category, leaving out `leave_out`."""
-    statement = (
-        select(transactions.c.category, func.sum(transactions.c.amount))
-        .join(accounts, transactions.c.account_id == accounts.c.id)
-        .join(bank_links, accounts.c.bank_link_id == bank_links.c.id)
-        .where(
-            bank_links.c.user_id == user_id,
-            transactions.c.date >= start,
-            transactions.c.date < end,
-            transactions.c.amount < 0,
-            *_counted(leave_out),
-        )
-        .group_by(transactions.c.category)
-    )
-    return [(row[0], row[1]) for row in connection.execute(statement)]
-
-
 def daily_spending(
     connection: Connection, user_id: UUID, start: dt.date, end: dt.date, *, leave_out: frozenset[str]
 ) -> dict[dt.date, Decimal]:

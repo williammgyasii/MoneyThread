@@ -5,9 +5,11 @@ from decimal import Decimal
 import pytest
 
 from moneythread.banks import sync_store
+from moneythread.categories import categories_store
+from moneythread.categories.refiling import refile
 from moneythread.transactions import transactions_store
 from moneythread.transactions.listing import load_transaction_detail, load_transactions_page
-from moneythread.transactions.models import CategoryCount, Direction, TransactionQuery, TransactionSort
+from moneythread.transactions.models import CategoryCount, Direction, MerchantTotal, MonthTotal, TransactionQuery, TransactionSort
 from tests.builders import a_bank_link, a_transaction, an_account, changes, unique
 
 pytestmark = [pytest.mark.neon, pytest.mark.anyio]
@@ -245,8 +247,24 @@ async def test_when_two_rows_share_a_day_then_the_later_time_is_the_newer_balanc
     assert balances(page) == {"DINNER": Decimal("100.00"), "BREAKFAST": Decimal("140.00")}
 
 
-async def two_accounts(database, user):
-    """A checking account and a card on one bank, with a mix of rows."""
+async def test_when_rows_are_listed_then_each_carries_the_time_the_bank_gave(database, new_user):
+    user = await new_user()
+    paid = dt.datetime(2026, 12, 5, 14, 12, tzinfo=dt.UTC)
+    await an_account_with(
+        database,
+        user,
+        an_account(unique("acct")),
+        ("BLUE BOTTLE", "-6.50", date(2026, 12, 5), {"authorized_datetime": paid}),
+        ("BOFA CHECK", "-20.00", date(2026, 12, 4), {}),
+    )
+
+    page = await page_of(database, user, TransactionQuery())
+
+    assert {row.name: row.authorized_datetime for row in page.transactions} == {"BLUE BOTTLE": paid, "BOFA CHECK": None}
+
+
+async def two_accounts(database, user, *, filed=True):
+    """A checking account and a card on one bank, with a mix of rows; `filed=False` stops before the refile a sync runs."""
     link = await a_bank_link(database, user, unique("f"))
     checking, card = unique("acct"), unique("acct")
     rows = [
@@ -265,6 +283,8 @@ async def two_accounts(database, user):
     ]
     accounts = [an_account(checking), an_account(card, name="Card", type="credit", current_balance=Decimal("-50.00"))]
     await database.run(lambda connection: sync_store.apply_sync(connection, link.id, changes(accounts, rows)))
+    if filed:
+        await database.run(lambda connection: refile(connection, user.id))
     ids = await database.run(lambda connection: sync_store.account_ids_for_bank(connection, link.id))
     return ids[checking], ids[card]
 
@@ -286,9 +306,12 @@ async def test_when_filtered_to_categories_then_rows_in_any_of_them_show(databas
     user = await new_user()
     await two_accounts(database, user)
 
-    page = await page_of(database, user, TransactionQuery(categories=("FOOD_AND_DRINK", "INCOME")))
+    every = (await page_of(database, user, TransactionQuery())).transactions
+    wanted = {row.filed.id for row in every if row.name in ("PAYROLL", "RENT") and row.filed}
 
-    assert names(page) == {"PAYROLL", "COFFEE", "LUNCH"}
+    page = await page_of(database, user, TransactionQuery(category_ids=tuple(wanted)))
+
+    assert names(page) == {"PAYROLL", "RENT"}
 
 
 @pytest.mark.parametrize(
@@ -314,18 +337,28 @@ async def test_when_filtered_by_pending_then_only_those_show(database, new_user,
     assert names(page) == expected
 
 
-async def test_when_filtered_by_dates_then_both_ends_are_included(database, new_user):
+@pytest.mark.parametrize(
+    ("months", "expected"),
+    [
+        ((date(2026, 12, 1),), {"NETFLIX.COM", "whole foods #10", "UBER EATS"}),
+        ((date(2026, 11, 1),), {"UBER 063015", "PAYROLL ACME"}),
+        ((date(2026, 12, 1), date(2026, 11, 1)), {"UBER 063015", "PAYROLL ACME", "NETFLIX.COM", "whole foods #10", "UBER EATS"}),
+        ((date(2026, 10, 1),), set()),
+    ],
+)
+async def test_when_filtered_by_months_then_only_rows_in_them_show(database, new_user, months, expected):
     user = await new_user()
-    await two_accounts(database, user)
+    await a_bank_with(database, user, *SHOP)
 
-    page = await page_of(database, user, TransactionQuery(since=date(2026, 11, 3), until=date(2026, 11, 10)))
+    page = await page_of(database, user, TransactionQuery(months=months))
 
-    assert names(page) == {"RENT", "TO SAVINGS", "COFFEE"}
+    assert names(page) == expected
 
 
-async def test_when_own_transfers_are_hidden_then_moves_between_accounts_go_but_uncategorised_rows_stay(database, new_user):
+@pytest.mark.parametrize("filed", [True, False])
+async def test_when_own_transfers_are_hidden_then_moves_between_accounts_go_but_uncategorised_rows_stay(database, new_user, filed):
     user = await new_user()
-    await two_accounts(database, user)
+    await two_accounts(database, user, filed=filed)
 
     page = await page_of(database, user, TransactionQuery(hide_own_transfers=True))
 
@@ -346,11 +379,103 @@ async def test_when_filter_choices_are_asked_for_then_they_are_the_users_account
     checking, card = await two_accounts(database, user)
     await two_accounts(database, stranger)
 
-    facets = await database.run(lambda connection: transactions_store.list_facets(connection, user.id))
+    facets = await database.run(lambda connection: transactions_store.list_facets(connection, user.id, ()))
 
     assert {account.id for account in facets.accounts} == {checking, card}
-    assert facets.categories[0] == CategoryCount("FOOD_AND_DRINK", 2)
-    assert {c.category for c in facets.categories} == {"FOOD_AND_DRINK", "INCOME", "RENT_AND_UTILITIES", "TRANSFER_OUT"}
+    every = (await page_of(database, user, TransactionQuery())).transactions
+    filed_in = [row.filed.id for row in every if row.filed]
+    assert len(filed_in) == 6
+    assert sorted(facets.categories, key=lambda c: str(c.category_id)) == sorted(
+        (CategoryCount(category_id, filed_in.count(category_id)) for category_id in set(filed_in)), key=lambda c: str(c.category_id)
+    )
+
+
+async def test_when_months_are_tagged_then_the_category_counts_are_only_theirs(database, new_user):
+    user = await new_user()
+    await two_accounts(database, user)
+
+    def facets_in(*months):
+        return database.run(lambda connection: transactions_store.list_facets(connection, user.id, months))
+
+    november, october = await facets_in(date(2026, 11, 1)), await facets_in(date(2026, 10, 1))
+
+    assert sum(category.count for category in november.categories) == 6
+    assert october.categories == [] and len(october.accounts) == 2
+
+
+NOV, DEC = date(2026, 11, 1), date(2026, 12, 1)
+
+
+async def eating_out(database, user):
+    """Eating out in November and December: Chipotle twice, Uber Eats, and a stall Plaid has no merchant for; a
+    pending Chipotle and a Groceries row besides. Returns Eating out's id."""
+    link = await a_bank_link(database, user, unique("f"))
+    account = unique("acct")
+    food = lambda detailed: {"category": "FOOD_AND_DRINK", "category_detailed": detailed}  # noqa: E731
+    rows = [
+        a_transaction(unique("t"), account, name="CHIPOTLE 0412", merchant_name="Chipotle", amount=Decimal("-10.00"),
+                      date=date(2026, 11, 2), **food("FOOD_AND_DRINK_RESTAURANT")),
+        a_transaction(unique("t"), account, name="CHIPOTLE 0412", merchant_name="Chipotle", amount=Decimal("-12.00"),
+                      date=date(2026, 12, 3), **food("FOOD_AND_DRINK_RESTAURANT")),
+        a_transaction(unique("t"), account, name="UBER EATS", merchant_name="Uber Eats", amount=Decimal("-30.00"),
+                      date=date(2026, 12, 4), **food("FOOD_AND_DRINK_RESTAURANT")),
+        a_transaction(unique("t"), account, name="TACO STAND", merchant_name=None, amount=Decimal("-4.00"),
+                      date=date(2026, 12, 6), **food("FOOD_AND_DRINK_RESTAURANT")),
+        a_transaction(unique("t"), account, name="CHIPOTLE 0412", merchant_name="Chipotle", amount=Decimal("-99.00"),
+                      date=date(2026, 12, 7), pending=True, **food("FOOD_AND_DRINK_RESTAURANT")),
+        a_transaction(unique("t"), account, name="WHOLE FOODS", merchant_name="Whole Foods", amount=Decimal("-50.00"),
+                      date=date(2026, 12, 1), **food("FOOD_AND_DRINK_GROCERIES")),
+    ]
+    await database.run(lambda connection: sync_store.apply_sync(connection, link.id, changes([an_account(account)], rows)))
+    await database.run(lambda connection: refile(connection, user.id))
+    listed = await database.run(lambda connection: categories_store.list_categories(connection, user.id))
+    return next(category.id for category in listed if category.name == "Eating out")
+
+
+@pytest.mark.parametrize(
+    "months, expected",
+    [
+        ((NOV, DEC), [MonthTotal(NOV, Decimal("-10.00"), 1), MonthTotal(DEC, Decimal("-46.00"), 3)]),
+        ((), [MonthTotal(NOV, Decimal("-10.00"), 1), MonthTotal(DEC, Decimal("-46.00"), 3)]),
+        ((DEC,), [MonthTotal(DEC, Decimal("-46.00"), 3)]),
+    ],
+)
+async def test_when_a_category_is_added_up_by_month_then_each_month_sums_its_settled_rows_oldest_first(database, new_user, months, expected):
+    user = await new_user()
+    category_id = await eating_out(database, user)
+
+    by_month = await database.run(lambda connection: transactions_store.category_by_month(connection, user.id, category_id, months))
+
+    assert by_month == expected
+
+
+async def test_when_someone_else_adds_up_a_category_then_they_get_nothing(database, new_user):
+    owner, stranger = await new_user(), await new_user()
+    category_id = await eating_out(database, owner)
+
+    def asked_by(user):
+        return database.run(lambda connection: (
+            transactions_store.category_by_month(connection, user.id, category_id, ()),
+            transactions_store.top_merchants(connection, user.id, category_id, (), keep=5),
+        ))
+
+    assert await asked_by(stranger) == ([], [])
+
+
+async def test_when_merchants_are_ranked_then_the_biggest_come_first_named_as_the_table_names_a_row(database, new_user):
+    user = await new_user()
+    category_id = await eating_out(database, user)
+
+    def top(months, keep):
+        return database.run(lambda connection: transactions_store.top_merchants(connection, user.id, category_id, months, keep=keep))
+
+    assert await top((NOV, DEC), 5) == [
+        MerchantTotal("Uber Eats", Decimal("-30.00"), 1),
+        MerchantTotal("Chipotle", Decimal("-22.00"), 2),
+        MerchantTotal("TACO STAND", Decimal("-4.00"), 1),
+    ]
+    assert await top((NOV,), 2) == [MerchantTotal("Chipotle", Decimal("-10.00"), 1)]
+    assert [merchant.name for merchant in await top((), 2)] == ["Uber Eats", "Chipotle"]
 
 
 def detail_of(database, user, transaction_id):
@@ -382,7 +507,7 @@ async def test_when_one_row_is_asked_for_then_it_has_everything_kept_and_the_bal
     assert detail is not None and detail.row == row
     assert (detail.balance_before, detail.row.balance_after) == (Decimal("136.94"), Decimal("110.00"))
     assert (detail.account_type, detail.account_subtype) == ("depository", "checking")
-    assert detail.datetime == dt.datetime(2026, 11, 30, 18, 4, tzinfo=dt.UTC)
+    assert detail.row.datetime == dt.datetime(2026, 11, 30, 18, 4, tzinfo=dt.UTC)
     assert (detail.website, detail.category_confidence, detail.original_description) == ("uber.com", "VERY_HIGH", "UBER *TRIP 063015")
     assert detail.location == {"city": "San Francisco", "region": "CA"}
     assert detail.counterparties == [{"name": "Uber", "type": "merchant"}]

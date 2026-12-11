@@ -7,9 +7,9 @@ import type { Account, Ledger } from '@/features/accounts/schemas'
 import type { BankLink } from '@/features/banks/schemas'
 import type { Calendar, CashFlow, Dashboard, NetWorthHistory, Spending } from '@/features/home/schemas'
 import type { Liability, Recurring, RecurringStream } from '@/features/planning/schemas'
+import { categoriesById, type Categories } from '@/features/categories/schemas'
 import type { Transaction, TransactionDetail, TransactionFacets } from '@/features/transactions/schemas'
-import { categoryLook } from '@/lib/categories'
-import { localDay } from '@/lib/dates'
+import { addMonths, localDay, monthTag, recentMonths } from '@/lib/dates'
 import { makeStore } from '@/app/store/store'
 
 type PlaidConfig = { token: string | null; receivedRedirectUri?: string; onSuccess: (t: string, m: unknown) => void }
@@ -60,6 +60,25 @@ const creditCard: Account = {
   available_balance: null,
 }
 
+const categoryList: Categories = {
+  types: [
+    { type: 'income', categories: [{ id: 'c-paycheck', name: 'Paycheck', color: '#1f8f63', icon: 'banknote', archived: false }] },
+    {
+      type: 'expense',
+      categories: [
+        { id: 'c-restaurants', name: 'Restaurants', color: '#ea7a1a', icon: 'utensils', archived: false },
+        { id: 'c-coffee', name: 'Coffee', color: '#ea7a1a', icon: 'utensils', archived: false },
+        { id: 'c-taxis', name: 'Taxis and ride shares', color: '#7c6cf0', icon: 'car', archived: false },
+      ],
+    },
+    { type: 'transfer', categories: [{ id: 'c-savings', name: 'Savings', color: '#64748b', icon: 'arrow-left-right', archived: false }] },
+  ],
+}
+
+function filed(id: string) {
+  return categoriesById(categoryList).get(id)!
+}
+
 const uber: Transaction = {
   id: 't-1',
   date: '2026-11-30',
@@ -68,8 +87,11 @@ const uber: Transaction = {
   merchant_name: 'Uber',
   amount: '-5.40',
   iso_currency_code: 'USD',
-  category: 'TRANSPORTATION',
-  category_detailed: 'TRANSPORTATION_TAXIS_AND_RIDE_SHARES',
+  category: filed('c-taxis'),
+  category_set_by: 'plaid',
+  rule_clash: [],
+  plaid_category: 'TRANSPORTATION',
+  plaid_category_detailed: 'TRANSPORTATION_TAXIS_AND_RIDE_SHARES',
   pending: false,
   logo_url: 'https://plaid-merchant-logos.plaid.com/uber_1060.png',
   payment_channel: 'in store',
@@ -77,6 +99,7 @@ const uber: Transaction = {
   account: { id: 'a-1', name: 'Plaid Checking', mask: '0000' },
   bank: { id: 'bl-1', name: 'First Platypus Bank', logo_url: '/api/bank-links/bl-1/logo', primary_color: '#1f8ad1' },
   first_seen_at: null,
+  time: null,
   counterpart: null,
 }
 
@@ -86,8 +109,9 @@ const toSavings: Transaction = {
   name: 'TRANSFER TO SAVINGS',
   merchant_name: null,
   amount: '-200.00',
-  category: 'TRANSFER_OUT',
-  category_detailed: 'TRANSFER_OUT_SAVINGS',
+  category: filed('c-savings'),
+  plaid_category: 'TRANSFER_OUT',
+  plaid_category_detailed: 'TRANSFER_OUT_SAVINGS',
   logo_url: null,
   counterpart: { id: 't-4', account: { id: 'a-3', name: 'SoFi Savings', mask: '8238' } },
 }
@@ -97,8 +121,8 @@ const fromChecking: Transaction = {
   id: 't-4',
   name: 'TRANSFER FROM CHECKING',
   amount: '200.00',
-  category: 'TRANSFER_IN',
-  category_detailed: 'TRANSFER_IN_SAVINGS',
+  plaid_category: 'TRANSFER_IN',
+  plaid_category_detailed: 'TRANSFER_IN_SAVINGS',
   account: { id: 'a-3', name: 'SoFi Savings', mask: '8238' },
   counterpart: { id: 't-3', account: { id: 'a-1', name: 'Plaid Checking', mask: '0000' } },
 }
@@ -141,8 +165,8 @@ const facets: TransactionFacets = {
     { id: 'a-2', name: 'Plaid Credit Card', mask: '3333', bank: uber.bank },
   ],
   categories: [
-    { category: 'FOOD_AND_DRINK', count: 12 },
-    { category: 'TRANSPORTATION', count: 4 },
+    { id: 'c-restaurants', count: 12 },
+    { id: 'c-taxis', count: 4 },
   ],
 }
 
@@ -153,7 +177,9 @@ const payroll: Transaction = {
   name: 'Payroll',
   merchant_name: null,
   amount: '2500.00',
-  category: 'INCOME',
+  category: filed('c-paycheck'),
+  plaid_category: 'INCOME',
+  plaid_category_detailed: 'INCOME_WAGES',
   logo_url: null,
   balance_after: '115.40',
 }
@@ -260,8 +286,9 @@ const decemberSpending: Spending = {
   month: '2026-12',
   total: '-32.00',
   categories: [
-    { category: 'FOOD_AND_DRINK', amount: '-20.00' },
-    { category: 'TRANSPORTATION', amount: '-12.00' },
+    { id: 'c-restaurants', amount: '-20.00' },
+    { id: 'c-taxis', amount: '-9.00' },
+    { id: null, amount: '-3.00' },
   ],
 }
 
@@ -278,16 +305,20 @@ const dueThisMonth: Calendar = {
 let ledger: Ledger
 let transactions: Transaction[]
 let details: TransactionDetail[]
-// The reader's previous visit to Transactions, as the API keeps it; a POST moves it to now.
-let lastVisit: string | null
 let transactionsAnswer: unknown
 // Set to hold /api/transactions answers back until the test lets them go.
 let transactionsGate: Promise<void> | null
+let pickFails: boolean
+let categoryState: Categories
+type Rule = { id: string; field: 'description' | 'merchant'; match: 'contains' | 'is'; value: string; category_id: string; clashes_with: string[] }
+let rules: Rule[]
 let liabilities: unknown
 let recurring: Recurring
 let dashboard: unknown
 let cashFlow: unknown
 let spending: unknown
+let totals: unknown
+let summary: unknown
 let calendar: unknown
 let history: unknown
 let me: { email: string; bank_links_locked: boolean }
@@ -295,7 +326,7 @@ let calls: string[]
 let bodies: Record<string, unknown>
 
 function renderApp() {
-  render(
+  return render(
     <Provider store={makeStore()}>
       <App />
     </Provider>,
@@ -316,6 +347,64 @@ function transactionsPage(params: URLSearchParams) {
   return { transactions: matching.slice(start, start + size), total: matching.length, next_cursor: next }
 }
 
+type Edit = { type?: 'income' | 'expense' | 'transfer'; name?: string; position?: number; archived?: boolean }
+
+// Shapes `categoryState` the way the API does: a taken name is 409, a move or a position puts it there.
+function editCategories(method: string, pathname: string, edit: Edit) {
+  const all = categoryState.types.flatMap((kind) => kind.categories)
+  const taken = (id?: string) =>
+    edit.name !== undefined && all.some((other) => other.id !== id && other.name.toLowerCase() === edit.name!.trim().toLowerCase())
+  if (method === 'POST' && pathname === '/api/categories') {
+    if (taken()) return json({ detail: 'taken' }, 409)
+    const added = { id: `c-${edit.name}`, name: edit.name!, color: '#a8a29e', icon: 'circle', archived: false }
+    categoryState.types.find((kind) => kind.type === edit.type)!.categories.push(added)
+    return json({ id: added.id }, 201)
+  }
+  const categoryId = pathname.match(/^\/api\/categories\/(.+)$/)?.[1]
+  if (method === 'PATCH' && categoryId) {
+    if (taken(categoryId)) return json({ detail: 'taken' }, 409)
+    const from = categoryState.types.find((kind) => kind.categories.some((c) => c.id === categoryId))!
+    const to = categoryState.types.find((kind) => kind.type === (edit.type ?? from.type))!
+    const category = from.categories.find((c) => c.id === categoryId)!
+    const at = edit.position ?? (to === from ? from.categories.indexOf(category) : to.categories.length)
+    from.categories.splice(from.categories.indexOf(category), 1)
+    to.categories.splice(Math.min(at, to.categories.length), 0, { ...category, name: edit.name ?? category.name, archived: edit.archived ?? category.archived })
+    return json({ id: categoryId })
+  }
+  return null
+}
+
+// How many rows a rule matches: enough for "Moves 1 row"; the API's own count is tested there.
+function matchCount(rule: Omit<Rule, 'id' | 'clashes_with'>) {
+  const wanted = rule.value.trim().toLowerCase()
+  return transactions.filter((t) => {
+    const text = (rule.field === 'merchant' ? t.merchant_name : t.name)?.toLowerCase()
+    return text !== undefined && (rule.match === 'is' ? text === wanted : text.includes(wanted))
+  }).length
+}
+
+function ruleAnswer(method: string, pathname: string, body: Partial<Rule> & { position?: number }) {
+  const id = pathname.split('/')[3]
+  if (method === 'GET') return json({ rules })
+  if (pathname === '/api/category-rules/preview') return json({ moves: matchCount(body as Rule) })
+  if (method === 'POST') {
+    const rule = { ...(body as Rule), value: body.value!.trim(), id: `r-${rules.length + 1}`, clashes_with: [] }
+    rules = [...rules, rule]
+    return json({ rule, moved: matchCount(rule) }, 201)
+  }
+  const rule = rules.find((r) => r.id === id)!
+  if (method === 'DELETE') {
+    rules = rules.filter((r) => r !== rule)
+    return json({ moved: matchCount(rule) })
+  }
+  const { position, ...change } = body
+  const changed = { ...rule, ...change }
+  const rest = rules.filter((r) => r !== rule)
+  rest.splice(position ?? rules.indexOf(rule), 0, changed)
+  rules = rest
+  return json({ rule: changed, moved: 0 })
+}
+
 function fakeApi(options: { failWith?: number } = {}) {
   vi.stubGlobal(
     'fetch',
@@ -328,11 +417,27 @@ function fakeApi(options: { failWith?: number } = {}) {
       if (options.failWith) return json({ detail: 'boom' }, options.failWith)
       if (call === 'GET /api/me') return json(me)
       if (call.startsWith('GET /api/ledger')) return json(ledger)
+      if (request.method === 'PATCH' && pathname.startsWith('/api/transactions/')) {
+        if (pickFails) return json({ detail: 'boom' }, 500)
+        const row = transactions.find((t) => pathname === `/api/transactions/${t.id}`)!
+        const { category_id } = JSON.parse(text) as { category_id: string | null }
+        const picked = category_id === null ? { category: uber.category, category_set_by: 'plaid' as const } : { category: filed(category_id), category_set_by: 'you' as const }
+        transactions = transactions.map((t) => (t.id === row.id ? { ...t, ...picked } : t))
+        return json({ ...row, ...picked })
+      }
       if (pathname === '/api/transactions/facets') return json(facets)
-      if (call === 'GET /api/transactions/seen') return json({ seen_at: lastVisit })
-      if (call === 'POST /api/transactions/seen') {
-        lastVisit = new Date().toISOString()
+      if (pathname === '/api/categories/totals') return json(totals)
+      if (pathname.endsWith('/summary') && pathname.startsWith('/api/categories/')) return json(summary)
+      if (call === 'GET /api/categories') return json(categoryState)
+      if (pathname.startsWith('/api/category-rules')) return ruleAnswer(request.method, pathname, text ? JSON.parse(text) : {})
+      if (request.method === 'DELETE' && pathname.startsWith('/api/categories/')) {
+        if (pathname.endsWith('/c-coffee')) return json({ detail: 'in use' }, 409)
+        for (const kind of categoryState.types) kind.categories = kind.categories.filter((c) => pathname !== `/api/categories/${c.id}`)
         return json(null, 204)
+      }
+      if (request.method === 'POST' || request.method === 'PATCH') {
+        const edited = editCategories(request.method, pathname, text ? JSON.parse(text) : {})
+        if (edited) return edited
       }
       if (pathname.startsWith('/api/transactions/')) {
         const detail = details.find((d) => pathname === `/api/transactions/${d.id}`)
@@ -369,14 +474,18 @@ beforeEach(() => {
   ledger = { bank_links: [], accounts: [] }
   transactions = [uber, payroll]
   details = [uberDetail]
-  lastVisit = null
   transactionsAnswer = null
   transactionsGate = null
+  pickFails = false
+  categoryState = structuredClone(categoryList)
+  rules = []
   liabilities = { liabilities: [] }
   recurring = nothingRecurs
   dashboard = nothingYet
   cashFlow = { months: [] }
   spending = { month: thisMonth, total: '0.00', categories: [] }
+  totals = nothingSpent
+  summary = taxisSummary
   calendar = { month: thisMonth, days: [] }
   history = { range: '1M', points: [{ date: localDay(), net_worth: '0.00', estimated: false }], change: '0.00', change_percent: null }
   me = { email: 'williammgyasii@gmail.com', bank_links_locked: false }
@@ -679,12 +788,12 @@ describe('App', () => {
   })
 })
 
-const PAGES = ['Home', 'Accounts', 'Transactions', 'Recurring', 'Bills']
+const PAGES = ['Home', 'Accounts', 'Transactions', 'Categories', 'Recurring', 'Bills']
 const GREETING = /^Good (morning|afternoon|evening)$/
 
 function openAt(path: string) {
   window.history.replaceState(null, '', path)
-  renderApp()
+  return renderApp()
 }
 
 function sidebar() {
@@ -927,24 +1036,36 @@ describe('Dashboard', () => {
     expect(items[4]).toHaveTextContent('Nov 2026: in +$2,500.00, out -$5.40')
   })
 
-  it('WHEN money was spent this month THEN Spending shows the total and each category', async () => {
+  it('WHEN money was spent this month THEN Spending shows the total and each of his categories, then everything else', async () => {
     fakeApi()
     openAt('/')
 
     const tile = await region('Spending')
     expect(await within(tile).findByText('$32.00')).toBeInTheDocument()
     const categories = within(within(tile).getByRole('list', { name: 'Spending by category' })).getAllByRole('listitem')
-    expect(categories.map((item) => item.textContent)).toEqual(['Food and drink$20.00', 'Transport$12.00'])
+    await waitFor(() =>
+      expect(categories.map((item) => item.textContent)).toEqual(['Restaurants$20.00', 'Taxis and ride shares$9.00', 'Everything else$3.00']),
+    )
   })
 
-  it('WHEN Spending lists a category THEN its dot has the same colour as on the Transactions page', async () => {
+  it('WHEN Spending lists a category THEN its dot has the colour he gave it', async () => {
     fakeApi()
     openAt('/')
 
     const tile = await region('Spending')
-    const [food, transport] = within(await within(tile).findByRole('list', { name: 'Spending by category' })).getAllByRole('listitem')
-    expect(food.querySelector('[aria-hidden]')).toHaveStyle({ background: categoryLook('FOOD_AND_DRINK')!.color })
-    expect(transport.querySelector('[aria-hidden]')).toHaveStyle({ background: categoryLook('TRANSPORTATION')!.color })
+    const [restaurants, taxis] = within(await within(tile).findByRole('list', { name: 'Spending by category' })).getAllByRole('listitem')
+    await waitFor(() => expect(restaurants.querySelector('[aria-hidden]')).toHaveStyle({ background: '#ea7a1a' }))
+    expect(taxis.querySelector('[aria-hidden]')).toHaveStyle({ background: '#7c6cf0' })
+  })
+
+  it('WHEN By category is clicked on Spending THEN Categories opens on this month', async () => {
+    fakeApi()
+    openAt('/')
+
+    await userEvent.click(within(await region('Spending')).getByRole('link', { name: 'By category' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Categories' })).toBeInTheDocument()
+    await waitFor(() => expect(calls).toContain(`GET /api/categories/totals?month=${thisMonth}`))
   })
 
   it('WHEN nothing was spent this month THEN Spending says so', async () => {
@@ -1095,7 +1216,7 @@ describe('Transactions page', () => {
     expect(screen.getByText('2 transactions')).toBeInTheDocument()
     expect(bodyRows()[0]).toHaveTextContent('Nov 30, 2026')
     expect(bodyRows()[0]).toHaveTextContent('Uber')
-    expect(bodyRows()[0]).toHaveTextContent('Transport')
+    expect(bodyRows()[0]).toHaveTextContent('Taxis and ride shares')
     expect(bodyRows()[0]).toHaveTextContent('Plaid Checking ••0000')
     expect(bodyRows()[0]).toHaveTextContent('-$5.40')
     expect(bodyRows()[1]).toHaveTextContent('Payroll')
@@ -1114,8 +1235,8 @@ describe('Transactions page', () => {
     openAt('/transactions')
     await waitFor(() => expect(bodyRows()).toHaveLength(2))
 
-    expect(cell(bodyRows()[0], 'Category')).toHaveTextContent('Transport')
-    expect(cell(bodyRows()[1], 'Category')).toHaveTextContent('Income')
+    expect(cell(bodyRows()[0], 'Category')).toHaveTextContent('Taxis and ride shares')
+    expect(cell(bodyRows()[1], 'Category')).toHaveTextContent('Paycheck')
     expect(cell(bodyRows()[0], 'Balance')).toHaveTextContent('$110.00')
     expect(cell(bodyRows()[0], 'Balance')).not.toHaveTextContent('+')
     expect(cell(bodyRows()[1], 'Balance')).toHaveTextContent('$115.40')
@@ -1294,7 +1415,7 @@ describe('Transactions page', () => {
 
   async function pick(menu: string, option: RegExp | string) {
     await userEvent.click(screen.getByRole('button', { name: menu }))
-    await userEvent.click(await screen.findByRole('checkbox', { name: option }))
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: option }))
     await userEvent.keyboard('{Escape}')
   }
 
@@ -1320,14 +1441,29 @@ describe('Transactions page', () => {
     await waitFor(() => expect(bodyRows()).toHaveLength(2))
 
     await userEvent.click(screen.getByRole('button', { name: 'Category' }))
-    expect(await screen.findByRole('checkbox', { name: /Food and drink/ })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitemcheckbox', { name: /Restaurants/ })).toBeInTheDocument()
     expect(screen.getByText('12')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('checkbox', { name: /Food and drink/ }))
-    await userEvent.click(screen.getByRole('checkbox', { name: /Transport/ }))
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: /Restaurants/ }))
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: /Taxis and ride shares/ }))
 
     await waitFor(() =>
-      expect(calls).toContain('GET /api/transactions?sort=date&dir=desc&category=FOOD_AND_DRINK&category=TRANSPORTATION&page_size=50'),
+      expect(calls).toContain('GET /api/transactions?sort=date&dir=desc&category=c-restaurants&category=c-taxis&page_size=50'),
     )
+  })
+
+  it('WHEN the Category menu opens THEN it lists his categories under their type, used ones only', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await waitFor(() => expect(bodyRows()).toHaveLength(2))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Category' }))
+
+    const menu = await screen.findByRole('menu')
+    const expenses = within(menu).getByRole('group', { name: 'Expenses' })
+    expect(within(expenses).getByRole('menuitemcheckbox', { name: /Restaurants/ })).toBeInTheDocument()
+    expect(within(expenses).getByRole('menuitemcheckbox', { name: /Taxis and ride shares/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitemcheckbox', { name: /Coffee/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Income' })).not.toBeInTheDocument()
   })
 
   it('WHEN you choose money out, settled only, and hide moves between your accounts THEN all three are asked for', async () => {
@@ -1336,57 +1472,73 @@ describe('Transactions page', () => {
     await waitFor(() => expect(bodyRows()).toHaveLength(2))
 
     await userEvent.click(screen.getByRole('button', { name: 'Type' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Money out' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Settled' }))
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Hide moves between my accounts' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Money out' }))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Settled' }))
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide moves between my accounts' }))
 
     await waitFor(() =>
       expect(calls).toContain('GET /api/transactions?sort=date&dir=desc&direction=out&pending=false&transfers=hide&page_size=50'),
     )
-    expect(screen.getByRole('button', { name: 'Money out' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('menuitemradio', { name: 'Money out' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Hide moves between my accounts' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('WHEN you pick This month THEN it asks from the first to today', async () => {
+  it('WHEN you tag last month THEN it asks for that month, and the address keeps it', async () => {
     fakeApi()
     openAt('/transactions')
     await waitFor(() => expect(bodyRows()).toHaveLength(2))
 
-    await userEvent.click(screen.getByRole('button', { name: 'Dates' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'This month' }))
+    const tags = screen.getByRole('group', { name: 'Months' })
+    expect(within(tags).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(within(tags).getByRole('button', { name: monthTag(lastMonth, localDay()) }))
 
-    const today = localDay()
-    await waitFor(() =>
-      expect(calls).toContain(`GET /api/transactions?sort=date&dir=desc&from=${today.slice(0, 8)}01&to=${today}&page_size=50`),
-    )
-    expect(chips().getByText('This month')).toBeInTheDocument()
+    await waitFor(() => expect(calls).toContain(`GET /api/transactions?sort=date&dir=desc&month=${lastMonth}&page_size=50`))
+    expect(window.location.search).toBe(`?month=${lastMonth}`)
+    expect(within(tags).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('button', { name: 'Dates' })).not.toBeInTheDocument()
+    await waitFor(() => expect(calls).toContain(`GET /api/transactions/facets?month=${lastMonth}`))
   })
 
-  it('WHEN you open an address with filters THEN the page asks for them and a chip shows each', async () => {
+  it('WHEN you open an address with filters THEN the page asks for them, a chip shows each, and its months are tagged', async () => {
     fakeApi()
-    openAt('/transactions?category=FOOD_AND_DRINK&direction=in&from=2026-11-01&to=2026-11-15')
+    openAt(`/transactions?category=c-restaurants&direction=in&month=${thisMonth}&month=${lastMonth}`)
 
     await waitFor(() =>
-      expect(calls).toContain('GET /api/transactions?sort=date&dir=desc&category=FOOD_AND_DRINK&direction=in&from=2026-11-01&to=2026-11-15&page_size=50'),
+      expect(calls).toContain(
+        `GET /api/transactions?sort=date&dir=desc&category=c-restaurants&direction=in&month=${thisMonth}&month=${lastMonth}&page_size=50`,
+      ),
     )
-    expect(await chips().findByText('Food and drink')).toBeInTheDocument()
+    expect(await chips().findByText('Restaurants')).toBeInTheDocument()
     expect(chips().getByText('Money in')).toBeInTheDocument()
-    expect(chips().getByText('Nov 1, 2026 – Nov 15, 2026')).toBeInTheDocument()
+    const tags = screen.getByRole('group', { name: 'Months' })
+    expect(within(tags).getByRole('button', { name: monthTag(thisMonth, localDay()) })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(tags).getByRole('button', { name: monthTag(lastMonth, localDay()) })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('WHEN only months are tagged and Clear all is clicked THEN every month shows again', async () => {
+    fakeApi()
+    openAt(`/transactions?month=${lastMonth}`)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Clear all' }))
+
+    await waitFor(() => expect(window.location.search).toBe(''))
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('WHEN you remove a chip THEN that filter goes and the others stay', async () => {
     fakeApi()
-    openAt('/transactions?category=FOOD_AND_DRINK&direction=in')
+    openAt('/transactions?category=c-restaurants&direction=in')
     await screen.findByRole('list', { name: 'Active filters' })
 
     await userEvent.click(chips().getByRole('button', { name: 'Remove Money in' }))
 
-    await waitFor(() => expect(window.location.search).toBe('?category=FOOD_AND_DRINK'))
+    await waitFor(() => expect(window.location.search).toBe('?category=c-restaurants'))
   })
 
   it('WHEN nothing matches the filters THEN it says so, and Clear filters shows everything again', async () => {
     transactions = []
     fakeApi()
-    openAt('/transactions?direction=in&q=tea')
+    openAt(`/transactions?direction=in&month=${lastMonth}&q=tea`)
 
     expect(await screen.findByText('No transactions match “tea” with these filters.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
@@ -1404,7 +1556,7 @@ describe('Transactions page', () => {
   })
 })
 
-describe('New since the last visit', () => {
+describe('New for 24 hours, and the bank\'s time', () => {
   beforeEach(() => {
     ledger = { bank_links: [platypus], accounts: [checking] }
   })
@@ -1413,70 +1565,189 @@ describe('New since the last visit', () => {
     return screen.getByRole('button', { name }).closest('tr')!
   }
 
-  it('WHEN rows arrived after the last visit THEN only they are tagged New, and the visit is recorded', async () => {
-    lastVisit = '2026-12-05T14:00:00+00:00'
-    transactions = [{ ...uber, first_seen_at: '2026-12-05T18:03:00+00:00' }, { ...payroll, first_seen_at: '2026-12-01T10:00:00+00:00' }]
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+
+  it('WHEN a row was first stored under 24 hours ago THEN only it is tagged New', async () => {
+    transactions = [{ ...uber, first_seen_at: hoursAgo(2) }, { ...payroll, first_seen_at: hoursAgo(25) }]
     fakeApi()
     openAt('/transactions')
 
     await screen.findByRole('button', { name: 'Uber' })
-    await waitFor(() => expect(within(rowOf('Uber')).getByText('New')).toBeInTheDocument())
-    expect(within(rowOf('Payroll')).queryByText('New')).not.toBeInTheDocument()
-    await waitFor(() => expect(calls).toContain('POST /api/transactions/seen'))
-  })
-
-  it('WHEN the visit has been recorded THEN the tags stay for the rest of this visit', async () => {
-    lastVisit = '2026-12-05T14:00:00+00:00'
-    transactions = [{ ...uber, first_seen_at: '2026-12-05T18:03:00+00:00' }]
-    fakeApi()
-    openAt('/transactions')
-
-    await waitFor(() => expect(calls).toContain('POST /api/transactions/seen'))
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-
-    await waitFor(() => expect(calls.filter((c) => c === 'POST /api/bank-links/sync')).toHaveLength(1))
     expect(within(rowOf('Uber')).getByText('New')).toBeInTheDocument()
+    expect(within(rowOf('Payroll')).queryByText('New')).not.toBeInTheDocument()
   })
 
-  it('WHEN the first page is still on its way THEN the visit waits behind it, so the list comes first', async () => {
-    let release = () => {}
-    transactionsGate = new Promise((resolve) => (release = resolve))
-    fakeApi()
-    openAt('/transactions')
-
-    await waitFor(() => expect(calls.some((c) => c.startsWith('GET /api/transactions?'))).toBe(true))
-    expect(calls.filter((c) => c.startsWith('GET /api/transactions/seen'))).toEqual([])
-    release()
-
-    await screen.findByRole('button', { name: 'Uber' })
-    await waitFor(() => expect(calls).toContain('POST /api/transactions/seen'))
-    expect(calls.indexOf('GET /api/transactions/seen')).toBeLessThan(calls.indexOf('POST /api/transactions/seen'))
-  })
-
-  it('WHEN the reader has never opened Transactions THEN no row is tagged New', async () => {
-    transactions = [{ ...uber, first_seen_at: '2026-12-05T18:03:00+00:00' }]
+  it('WHEN Transactions opens THEN no visit is read or recorded', async () => {
+    transactions = [{ ...uber, first_seen_at: hoursAgo(2) }]
     fakeApi()
     openAt('/transactions')
 
     await screen.findByRole('button', { name: 'Uber' })
-    await waitFor(() => expect(calls).toContain('POST /api/transactions/seen'))
-    expect(within(rowOf('Uber')).queryByText('New')).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.includes('/api/transactions/seen'))).toEqual([])
+  })
+
+  it('WHEN the bank gave a time THEN the row shows it under the date; otherwise just the date', async () => {
+    transactions = [{ ...uber, time: '2026-11-30T14:12:00+00:00' }, payroll]
+    fakeApi()
+    openAt('/transactions')
+
+    await screen.findByRole('button', { name: 'Uber' })
+    expect(within(rowOf('Uber')).getByText('9:12 AM')).toBeInTheDocument()
+    expect(within(rowOf('Payroll')).queryByText(/AM|PM/)).not.toBeInTheDocument()
+  })
+})
+
+describe('Columns', () => {
+  beforeEach(() => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+  })
+
+  const table = () => screen.findByRole('table', { name: 'Transactions' })
+
+  it('WHEN a column is turned off THEN it is hidden, and still hidden after the page opens again', async () => {
+    fakeApi()
+    const first = openAt('/transactions')
+    expect(within(await table()).getByRole('columnheader', { name: 'Account' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Columns' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Account' }))
+
+    expect(within(await table()).queryByRole('columnheader', { name: 'Account' })).not.toBeInTheDocument()
+    first.unmount()
+    openAt('/transactions')
+    expect(within(await table()).queryByRole('columnheader', { name: 'Account' })).not.toBeInTheDocument()
+    expect(within(await table()).getByRole('columnheader', { name: 'Amount' })).toBeInTheDocument()
+  })
+
+  it('WHEN Paid on is turned on THEN each row shows the day it was paid, or nothing when the bank gave none', async () => {
+    fakeApi()
+    openAt('/transactions')
+    expect(within(await table()).queryByRole('columnheader', { name: 'Paid on' })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Columns' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Paid on' }))
+
+    const uberRow = screen.getByRole('button', { name: 'Uber' }).closest('tr')!
+    expect(within(await table()).getByRole('columnheader', { name: 'Paid on' })).toBeInTheDocument()
+    expect(within(uberRow).getByText('Nov 29, 2026')).toBeInTheDocument()
+  })
+})
+
+describe('Picking a category in the table', () => {
+  beforeEach(() => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+  })
+
+  async function categoryButton(name: string) {
+    const table = await screen.findByRole('table', { name: 'Transactions' })
+    const row = (await within(table).findByRole('button', { name })).closest('tr')!
+    return within(row).getByRole('button', { name: /^Category:/ })
+  }
+
+  it('WHEN the category is clicked THEN a flat picker opens in place, the row stays closed, and typing narrows it', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await categoryButton('Uber'))
+
+    const picker = await screen.findByRole('listbox', { name: 'Categories' })
+    expect(picker.closest('[data-slot="popover-content"]')).toHaveClass('shadow-none', 'rounded-2xl')
+    expect(screen.queryByRole('dialog', { name: 'Uber' })).not.toBeInTheDocument()
+    expect(within(picker).getByRole('option', { name: /Taxis and ride shares/ })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.type(screen.getByRole('combobox', { name: 'Find a category' }), 'rest')
+    expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['Restaurants'])
+  })
+
+  it('WHEN a category is picked THEN the row shows it at once and the pick is saved', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await categoryButton('Uber'))
+    await userEvent.click(within(await screen.findByRole('listbox', { name: 'Categories' })).getByRole('option', { name: /Restaurants/ }))
+
+    expect(await categoryButton('Uber')).toHaveTextContent('Restaurants')
+    await waitFor(() => expect(bodies['PATCH /api/transactions/t-1']).toEqual({ category_id: 'c-restaurants' }))
+    expect(screen.queryByRole('listbox', { name: 'Categories' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN the keys are used THEN arrows move, Enter picks, and Escape closes without a change', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await categoryButton('Uber'))
+    await screen.findByRole('listbox', { name: 'Categories' })
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox', { name: 'Categories' })).not.toBeInTheDocument()
+    expect(calls.filter((call) => call.startsWith('PATCH'))).toEqual([])
+
+    await userEvent.click(await categoryButton('Uber'))
+    await userEvent.type(await screen.findByRole('combobox', { name: 'Find a category' }), 'sa')
+    await userEvent.keyboard('{ArrowDown}{Enter}')
+    await waitFor(() => expect(bodies['PATCH /api/transactions/t-1']).toEqual({ category_id: 'c-savings' }))
+  })
+
+  it('WHEN the save fails THEN the row goes back to what it was and it says so', async () => {
+    pickFails = true
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await categoryButton('Uber'))
+    await userEvent.click(within(await screen.findByRole('listbox', { name: 'Categories' })).getByRole('option', { name: /Restaurants/ }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save the category for Uber. It's back to Taxis and ride shares.")
+    expect(await categoryButton('Uber')).toHaveTextContent('Taxis and ride shares')
+  })
+
+  it('WHEN the sheet is open THEN its category can be picked there too', async () => {
+    fakeApi()
+    openAt('/transactions?t=t-1')
+
+    const sheet = await screen.findByRole('dialog', { name: 'Uber' })
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Category: Taxis and ride shares' }))
+    await userEvent.click(within(await screen.findByRole('listbox', { name: 'Categories' })).getByRole('option', { name: /Restaurants/ }))
+
+    await waitFor(() => expect(bodies['PATCH /api/transactions/t-1']).toEqual({ category_id: 'c-restaurants' }))
+    expect(screen.getByRole('dialog', { name: 'Uber' })).toBeInTheDocument()
+  })
+
+  it('WHEN he picked a row himself THEN the picker offers to hand it back to his rules', async () => {
+    transactions = [{ ...uber, category: filed('c-restaurants'), category_set_by: 'you' }, payroll]
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await categoryButton('Uber'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Let my rules decide' }))
+
+    await waitFor(() => expect(bodies['PATCH /api/transactions/t-1']).toEqual({ category_id: null }))
+    expect(await categoryButton('Uber')).toHaveTextContent('Taxis and ride shares')
   })
 })
 
 describe('Category badges', () => {
-  it('WHEN a row has a category THEN it shows as a badge with the category\'s icon in its colour', async () => {
+  it('WHEN a row has a category THEN it shows as a badge with its icon in its colour', async () => {
     ledger = { bank_links: [platypus], accounts: [checking] }
     fakeApi()
     openAt('/transactions')
 
     const table = await screen.findByRole('table', { name: 'Transactions' })
-    const labels = await within(table).findAllByText('Transport')
+    const labels = await within(table).findAllByText('Taxis and ride shares')
     const badge = labels.map((label) => label.closest('[data-slot="badge"]')).find(Boolean)
     expect(badge).toBeTruthy()
     const icon = badge!.querySelector('svg')
     expect(icon).not.toBeNull()
-    expect(icon).toHaveStyle({ color: categoryLook('TRANSPORTATION')!.color })
+    expect(icon).toHaveStyle({ color: '#7c6cf0' })
+  })
+
+  it('WHEN a row is not filed yet THEN its category cell is empty and the phone line falls back to Plaid\'s words', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    transactions = [{ ...uber, category: null, category_set_by: null }]
+    fakeApi()
+    openAt('/transactions')
+
+    const table = await screen.findByRole('table', { name: 'Transactions' })
+    await within(table).findByRole('button', { name: 'Uber' })
+    expect(within(table).queryByText('Taxis and ride shares')).not.toBeInTheDocument()
+    expect(within(table).getByText('Transport')).toBeInTheDocument()
   })
 })
 
@@ -1506,8 +1777,8 @@ describe('Transaction sheet', () => {
     expect(opened).toHaveTextContent('-$5.40')
     expect(opened).toHaveTextContent('Settled')
     expect(opened).toHaveTextContent('Nov 30, 2026')
-    expect(opened).toHaveTextContent('Transport')
-    expect(opened).toHaveTextContent('Taxis and ride shares')
+    expect(within(opened).getByText('Taxis and ride shares').closest('[data-slot="badge"]')).toBeTruthy()
+    expect(within(opened).getByText('Transport · Taxis and ride shares')).toBeInTheDocument()
     expect(opened).toHaveTextContent('Very high')
     expect(opened).toHaveTextContent('First Platypus Bank')
     expect(opened).toHaveTextContent('Plaid Checking ••0000')
@@ -1658,5 +1929,524 @@ describe('Transaction sheet', () => {
 
     const opened = await screen.findByRole('dialog', { name: 'Transaction' })
     await within(opened).findByText("This transaction isn't there any more.")
+  })
+})
+
+const nothingSpent = { types: ['expense', 'income', 'transfer'].map((type) => ({ type, total: '0.00', categories: [] })) }
+
+const decemberTotals = {
+  types: [
+    {
+      type: 'expense',
+      total: '-25.40',
+      categories: [
+        { id: 'c-restaurants', total: '-20.00', count: 2 },
+        { id: 'c-taxis', total: '-5.40', count: 1 },
+      ],
+    },
+    { type: 'income', total: '2500.00', categories: [{ id: 'c-paycheck', total: '2500.00', count: 1 }] },
+    { type: 'transfer', total: '-200.00', categories: [{ id: 'c-savings', total: '-200.00', count: 1 }] },
+  ],
+}
+
+const lastMonth = addMonths(thisMonth, -1)
+
+const taxisSummary = {
+  total: '-5.40',
+  count: 1,
+  average: '-5.40',
+  months: [...recentMonths(localDay())].reverse().map((month) =>
+    month === thisMonth ? { month, total: '-5.40', count: 1 } : { month, total: '0.00', count: 0 },
+  ),
+  merchants: [{ name: 'Uber', total: '-5.40', count: 1 }],
+  change: { month: thisMonth, amount: '-5.40', previous_month: lastMonth, previous_amount: '0.00' },
+}
+
+async function openCategoryEditor() {
+  openAt('/categories')
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit categories' }))
+  return screen.findByRole('dialog', { name: 'Edit categories' })
+}
+
+describe('What he spent, by category', () => {
+  beforeEach(() => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    totals = decemberTotals
+  })
+
+  // Each category is a button that opens its sheet: name, count, amount.
+  function rowsIn(typeName: string) {
+    return within(screen.getByRole('region', { name: typeName }))
+      .getAllByRole('button')
+      .map((category) => [...category.querySelectorAll('[data-cell]')].map((cell) => cell.textContent))
+  }
+
+  async function openTaxis() {
+    await userEvent.click(await screen.findByRole('button', { name: /Taxis and ride shares/ }))
+    return screen.findByRole('dialog', { name: 'Taxis and ride shares' })
+  }
+
+  it('WHEN Categories opens THEN this month is tagged and each type lists its categories biggest first, with amount and count', async () => {
+    fakeApi()
+    openAt('/categories')
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Categories' })).toBeInTheDocument()
+    await waitFor(() => expect(calls).toContain(`GET /api/categories/totals?month=${thisMonth}`))
+    const tags = screen.getByRole('group', { name: 'Months' })
+    expect(within(tags).getAllByRole('button').map((tag) => [tag.textContent, tag.getAttribute('aria-pressed')])).toEqual([
+      ['All', 'false'],
+      ...recentMonths(localDay()).map((month, index) => [monthTag(month, localDay()), String(index === 0)]),
+    ])
+    expect(await screen.findByRole('region', { name: 'Expenses' })).toBeInTheDocument()
+    expect(rowsIn('Expenses')).toEqual([
+      ['Restaurants', '2', '$20.00'],
+      ['Taxis and ride shares', '1', '$5.40'],
+    ])
+    expect(rowsIn('Income')).toEqual([['Paycheck', '1', '$2,500.00']])
+    expect(screen.getByRole('heading', { level: 2, name: 'Expenses' }).closest('section')).toHaveTextContent('$25.40')
+  })
+
+  it('WHEN money moves between his accounts THEN it is listed under Transfers, apart from spending', async () => {
+    fakeApi()
+    openAt('/categories')
+
+    expect(await screen.findByRole('region', { name: 'Transfers' })).toBeInTheDocument()
+    expect(rowsIn('Transfers')).toEqual([['Savings', '1', '-$200.00']])
+    expect(screen.getByRole('heading', { level: 2, name: 'Transfers' }).closest('section')).toHaveTextContent('Not counted as spending or income')
+  })
+
+  it('WHEN a second month is tagged THEN both are added up and the address keeps them', async () => {
+    fakeApi()
+    openAt('/categories')
+
+    const tags = await screen.findByRole('group', { name: 'Months' })
+    await userEvent.click(within(tags).getByRole('button', { name: monthTag(lastMonth, localDay()) }))
+
+    await waitFor(() => expect(calls).toContain(`GET /api/categories/totals?month=${thisMonth}&month=${lastMonth}`))
+    expect(new URLSearchParams(window.location.search).getAll('month')).toEqual([thisMonth, lastMonth])
+    expect(within(tags).getByRole('button', { name: monthTag(lastMonth, localDay()) })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('WHEN All is tagged THEN every month is added up', async () => {
+    fakeApi()
+    openAt('/categories')
+
+    await userEvent.click(within(await screen.findByRole('group', { name: 'Months' })).getByRole('button', { name: 'All' }))
+
+    await waitFor(() => expect(calls).toContain('GET /api/categories/totals'))
+    expect(new URLSearchParams(window.location.search).getAll('month')).toEqual(['all'])
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('WHEN the address names months THEN the page opens on them', async () => {
+    fakeApi()
+    openAt(`/categories?month=${lastMonth}`)
+
+    await waitFor(() => expect(calls).toContain(`GET /api/categories/totals?month=${lastMonth}`))
+    expect(screen.getByRole('button', { name: monthTag(thisMonth, localDay()) })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('WHEN a category is clicked THEN its sheet opens with its figures, and the address keeps it', async () => {
+    transactions = [uber]
+    fakeApi()
+    openAt('/categories')
+
+    const sheet = await openTaxis()
+
+    await waitFor(() => expect(calls).toContain(`GET /api/categories/c-taxis/summary?month=${thisMonth}&today=${localDay()}`))
+    expect(new URLSearchParams(window.location.search).get('open')).toBe('c-taxis')
+    const figures = await within(sheet).findByRole('list', { name: 'Figures' })
+    expect(within(figures).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Spent$5.40',
+      'Rows1',
+      'Average$5.40',
+      `vs ${monthTag(lastMonth, localDay())}Nothing in ${monthTag(lastMonth, localDay())}`,
+    ])
+    expect(within(sheet).getByRole('figure', { name: 'By month' })).toBeInTheDocument()
+    expect(within(within(sheet).getByRole('list', { name: 'Top merchants' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Uber1$5.40',
+    ])
+  })
+
+  it('WHEN the sheet opens THEN its rows are a small table of his settled rows in the tagged months', async () => {
+    transactions = [uber]
+    fakeApi()
+    openAt('/categories')
+
+    const sheet = await openTaxis()
+
+    await waitFor(() =>
+      expect(calls).toContain(`GET /api/transactions?sort=date&dir=desc&category=c-taxis&pending=false&month=${thisMonth}&page_size=50`),
+    )
+    const table = await within(sheet).findByRole('table', { name: 'Transactions in Taxis and ride shares' })
+    expect(
+      within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent)),
+    ).toEqual([['Nov 30', 'Uber', '-$5.40']])
+    expect(within(sheet).getByRole('link', { name: 'See all in Transactions' })).toHaveAttribute(
+      'href',
+      `/transactions?category=c-taxis&pending=false&month=${thisMonth}`,
+    )
+  })
+
+  it('WHEN the address names a category THEN its sheet opens on load, and closing it drops it from the address', async () => {
+    transactions = [uber]
+    fakeApi()
+    openAt(`/categories?month=${thisMonth}&open=c-taxis`)
+
+    expect(await screen.findByRole('dialog', { name: 'Taxis and ride shares' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(window.location.search).toBe(`?month=${thisMonth}`)
+  })
+
+  it('WHEN "See all in Transactions" is clicked THEN Transactions opens on that category’s settled rows in the tagged months', async () => {
+    transactions = [uber]
+    fakeApi()
+    openAt('/categories')
+
+    await userEvent.click(within(await openTaxis()).getByRole('link', { name: 'See all in Transactions' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Transactions' })).toBeInTheDocument()
+    expect(window.location.search).toBe(`?category=c-taxis&pending=false&month=${thisMonth}`)
+  })
+
+  it('WHEN a category has more rows than one page THEN the next page loads at the end of its table', async () => {
+    transactions = Array.from({ length: 60 }, (_, index) => ({ ...uber, id: `t-${index}` }))
+    fakeApi()
+    openAt('/categories')
+
+    const sheet = await openTaxis()
+    await waitFor(() => expect(within(sheet).getAllByText('Uber', { selector: 'td' })).toHaveLength(50))
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Show more' }))
+
+    await waitFor(() => expect(within(sheet).getAllByText('Uber', { selector: 'td' })).toHaveLength(60))
+    expect(calls).toContain(
+      `GET /api/transactions?sort=date&dir=desc&category=c-taxis&pending=false&month=${thisMonth}&page_size=50&cursor=50`,
+    )
+  })
+
+  it('WHEN its rows or its figures fail to load THEN the sheet says so', async () => {
+    transactionsAnswer = { nothing: 'like a page' }
+    summary = { nothing: 'like a summary' }
+    fakeApi()
+    openAt('/categories')
+
+    const sheet = await openTaxis()
+
+    expect(await within(sheet).findByText('These rows didn’t load. Try again in a moment.')).toBeInTheDocument()
+    expect(await within(sheet).findByText('The figures didn’t load. Try again in a moment.')).toBeInTheDocument()
+  })
+
+  it('WHEN nothing is filed in the tagged months THEN it says so', async () => {
+    totals = nothingSpent
+    fakeApi()
+    openAt('/categories')
+
+    expect(await screen.findByText('Nothing filed in these months.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Expenses' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Shaping his categories', () => {
+  beforeEach(() => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+  })
+
+  function namesIn(typeName: string) {
+    return within(within(screen.getByRole('dialog', { name: 'Edit categories' })).getByRole('region', { name: typeName }))
+      .queryAllByRole('textbox', { name: /^Rename / })
+      .map((input) => (input as HTMLInputElement).value)
+  }
+
+  it('WHEN Edit categories is clicked THEN a panel lists his categories under Income, Expenses and Transfers', async () => {
+    fakeApi()
+    openAt('/')
+    await userEvent.click(await screen.findByRole('link', { name: 'Categories' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit categories' }))
+
+    const editor = await screen.findByRole('dialog', { name: 'Edit categories' })
+    await waitFor(() =>
+      expect(within(editor).getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Edit categories', 'Income', 'Expenses', 'Transfers']),
+    )
+    expect(namesIn('Expenses')).toEqual(['Restaurants', 'Coffee', 'Taxis and ride shares'])
+  })
+
+  it('WHEN a category is added THEN it shows last in its type', async () => {
+    fakeApi()
+    await openCategoryEditor()
+
+    await userEvent.type(await screen.findByRole('textbox', { name: 'New category in Income' }), 'Second job{Enter}')
+
+    await waitFor(() => expect(namesIn('Income')).toEqual(['Paycheck', 'Second job']))
+    expect(bodies['POST /api/categories']).toEqual({ type: 'income', name: 'Second job' })
+    expect(screen.getByRole('textbox', { name: 'New category in Income' })).toHaveValue('')
+  })
+
+  it('WHEN a name is already used THEN it says so and the name goes back', async () => {
+    fakeApi()
+    await openCategoryEditor()
+
+    const coffee = await screen.findByRole('textbox', { name: 'Rename Coffee' })
+    await userEvent.clear(coffee)
+    await userEvent.type(coffee, 'restaurants{Enter}')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('There’s already one named “restaurants”.')
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Rename Coffee' })).toHaveValue('Coffee'))
+  })
+
+  it('WHEN a category is renamed THEN the new name is saved and shown', async () => {
+    fakeApi()
+    await openCategoryEditor()
+
+    const coffee = await screen.findByRole('textbox', { name: 'Rename Coffee' })
+    await userEvent.clear(coffee)
+    await userEvent.type(coffee, 'Coffee shops{Enter}')
+
+    await waitFor(() => expect(bodies['PATCH /api/categories/c-coffee']).toEqual({ name: 'Coffee shops' }))
+    expect(await screen.findByRole('textbox', { name: 'Rename Coffee shops' })).toBeInTheDocument()
+  })
+
+  it('WHEN a category is moved up or into another type THEN the list follows', async () => {
+    fakeApi()
+    await openCategoryEditor()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Move Coffee up' }))
+    await waitFor(() => expect(namesIn('Expenses')).toEqual(['Coffee', 'Restaurants', 'Taxis and ride shares']))
+    expect(bodies['PATCH /api/categories/c-coffee']).toEqual({ position: 0 })
+    expect(screen.getByRole('button', { name: 'Move Coffee up' })).toBeDisabled()
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Type for Coffee' }), 'Transfers')
+    await waitFor(() => expect(namesIn('Transfers')).toEqual(['Savings', 'Coffee']))
+    expect(bodies['PATCH /api/categories/c-coffee']).toEqual({ type: 'transfer' })
+  })
+
+  it('WHEN a category is archived THEN it leaves the list and the picker, and Show archived brings it back to restore', async () => {
+    fakeApi()
+    await openCategoryEditor()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Archive Coffee' }))
+    await waitFor(() => expect(namesIn('Expenses')).toEqual(['Restaurants', 'Taxis and ride shares']))
+    expect(bodies['PATCH /api/categories/c-coffee']).toEqual({ archived: true })
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show archived' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Restore Coffee' }))
+    await waitFor(() => expect(bodies['PATCH /api/categories/c-coffee']).toEqual({ archived: false }))
+  })
+
+  it('WHEN an archived category nothing uses is deleted THEN it goes, and one still in use stays with a reason', async () => {
+    categoryState.types[1].categories = [
+      { id: 'c-restaurants', name: 'Restaurants', color: '#ea7a1a', icon: 'utensils', archived: false },
+      { id: 'c-coffee', name: 'Coffee', color: '#ea7a1a', icon: 'utensils', archived: true },
+      { id: 'c-typo', name: 'Resturants', color: '#ea7a1a', icon: 'utensils', archived: true },
+    ]
+    fakeApi()
+    await openCategoryEditor()
+
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Show archived' }))
+    expect(screen.queryByRole('button', { name: 'Delete Restaurants' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Resturants' }))
+    await waitFor(() => expect(namesIn('Expenses')).toEqual(['Restaurants', 'Coffee']))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Coffee' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Coffee still has rows, rules or bank categories filed in it, so it stays archived.')
+  })
+
+  it('WHEN Edit categories… is clicked in the picker THEN a Categories panel opens beside the table', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    const table = await screen.findByRole('table', { name: 'Transactions' })
+    const row = (await within(table).findByRole('button', { name: 'Uber' })).closest('tr')!
+    await userEvent.click(within(row).getByRole('button', { name: /^Category:/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit categories…' }))
+
+    const panel = await screen.findByRole('dialog', { name: 'Edit categories' })
+    expect(within(panel).getByRole('textbox', { name: 'Rename Coffee' })).toBeInTheDocument()
+    expect(screen.queryByRole('listbox', { name: 'Categories' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Uber' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Rules file rows for him', () => {
+  async function openRules() {
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Rules' }))
+    return screen.findByRole('dialog', { name: 'Rules' })
+  }
+
+  it('WHEN Rules is clicked on Transactions THEN a sheet opens with his rules and Add a rule', async () => {
+    rules = [{ id: 'r-1', field: 'description', match: 'contains', value: 'uber', category_id: 'c-taxis', clashes_with: [] }]
+    fakeApi()
+
+    const sheet = await openRules()
+
+    expect(await within(sheet).findByText('Description contains “uber” → Taxis and ride shares')).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Add a rule' })).toBeInTheDocument()
+  })
+
+  it('WHEN Edit categories opens THEN it holds his categories only, not the rules', async () => {
+    fakeApi()
+
+    const editor = await openCategoryEditor()
+
+    expect(await within(editor).findByRole('region', { name: 'Expenses' })).toBeInTheDocument()
+    expect(within(editor).queryByRole('list', { name: 'Rules' })).not.toBeInTheDocument()
+    expect(within(editor).queryByRole('button', { name: 'Add a rule' })).not.toBeInTheDocument()
+  })
+
+  beforeEach(() => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+  })
+
+  async function categoryButton(name: string) {
+    const table = await screen.findByRole('table', { name: 'Transactions' })
+    const row = (await within(table).findByRole('button', { name })).closest('tr')!
+    return within(row).getByRole('button', { name: /^Category:/ })
+  }
+
+  async function pick(rowName: string, option: RegExp) {
+    await userEvent.click(await categoryButton(rowName))
+    await userEvent.click(within(await screen.findByRole('listbox', { name: 'Categories' })).getByRole('option', { name: option }))
+  }
+
+  it('WHEN two rules match a row THEN its category says "2 rules match"', async () => {
+    transactions = [{ ...uber, category: filed('c-coffee'), category_set_by: 'rule', rule_clash: ['r-1', 'r-2'] }, payroll]
+    fakeApi()
+    openAt('/transactions')
+
+    const row = (await categoryButton('Uber')).closest('tr')!
+    expect(within(row).getByText('2 rules match')).toBeInTheDocument()
+    expect(within((await categoryButton('Payroll')).closest('tr')!).queryByText(/rules match/)).not.toBeInTheDocument()
+  })
+
+  it('WHEN a category is picked THEN it offers a rule, pre-filled from the merchant, that counts its rows before saving', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await pick('Uber', /Restaurants/)
+    await userEvent.click(await screen.findByRole('button', { name: 'Always file rows like this in Restaurants' }))
+
+    const form = await screen.findByRole('form', { name: 'New rule' })
+    expect(within(form).getByRole('combobox', { name: 'Look at' })).toHaveValue('merchant')
+    expect(within(form).getByRole('combobox', { name: 'How' })).toHaveValue('is')
+    expect(within(form).getByRole('textbox', { name: 'Text to match' })).toHaveValue('Uber')
+    expect(within(form).getByRole('combobox', { name: 'File in' })).toHaveValue('c-restaurants')
+    await waitFor(() => expect(within(form).getByRole('status')).toHaveTextContent('Moves 1 row'))
+    await userEvent.click(within(form).getByRole('button', { name: 'Save rule' }))
+
+    await waitFor(() =>
+      expect(bodies['POST /api/category-rules']).toEqual({ field: 'merchant', match: 'is', value: 'Uber', category_id: 'c-restaurants' }),
+    )
+    expect(await screen.findByText('Rule saved. It moved 1 row.')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'New rule' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN the row has no merchant THEN the rule looks for its description, and editing the text recounts', async () => {
+    transactions = [uber, payroll, { ...payroll, id: 't-3', name: 'Payroll bonus' }]
+    fakeApi()
+    openAt('/transactions')
+
+    await pick('Payroll bonus', /Coffee/)
+    await userEvent.click(await screen.findByRole('button', { name: 'Always file rows like this in Coffee' }))
+
+    const form = await screen.findByRole('form', { name: 'New rule' })
+    expect(within(form).getByRole('combobox', { name: 'Look at' })).toHaveValue('description')
+    expect(within(form).getByRole('combobox', { name: 'How' })).toHaveValue('contains')
+    const text = within(form).getByRole('textbox', { name: 'Text to match' })
+    expect(text).toHaveValue('Payroll bonus')
+    await userEvent.clear(text)
+    await userEvent.type(text, 'payroll')
+    await waitFor(() => expect(within(form).getByRole('status')).toHaveTextContent('Moves 2 rows'))
+  })
+
+  it('WHEN the rule form is left alone THEN it asks for the count once, not over and over', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await pick('Uber', /Restaurants/)
+    await userEvent.click(await screen.findByRole('button', { name: 'Always file rows like this in Restaurants' }))
+    const form = await screen.findByRole('form', { name: 'New rule' })
+    await waitFor(() => expect(within(form).getByRole('status')).toHaveTextContent('Moves 1 row'))
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+
+    expect(calls.filter((call) => call === 'POST /api/category-rules/preview')).toHaveLength(1)
+    expect(within(form).getByRole('status')).toHaveTextContent('Moves 1 row')
+  })
+
+  it('WHEN he says Not now THEN the offer goes and nothing is saved', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await pick('Uber', /Restaurants/)
+    await userEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+
+    expect(screen.queryByRole('button', { name: /^Always file rows like this/ })).not.toBeInTheDocument()
+    expect(calls.filter((call) => call.startsWith('POST /api/category-rules'))).toEqual([])
+  })
+
+  it('WHEN the Rules list is opened THEN each rule reads in order, a clash is marked, and a rule can be moved, edited or deleted', async () => {
+    rules = [
+      { id: 'r-1', field: 'description', match: 'contains', value: 'uber', category_id: 'c-coffee', clashes_with: ['r-2'] },
+      { id: 'r-2', field: 'merchant', match: 'is', value: 'Uber', category_id: 'c-restaurants', clashes_with: ['r-1'] },
+      { id: 'r-3', field: 'description', match: 'contains', value: 'payroll', category_id: 'c-paycheck', clashes_with: [] },
+    ]
+    fakeApi()
+    await openRules()
+
+    const list = await screen.findByRole('list', { name: 'Rules' })
+    const items = await within(list).findAllByRole('listitem')
+    expect(items.map((item) => item.querySelector('[data-rule-summary]')?.textContent)).toEqual([
+      'Description contains “uber” → Coffee',
+      'Merchant is “Uber” → Restaurants',
+      'Description contains “payroll” → Paycheck',
+    ])
+    expect(within(items[0]).getByText('Clashes with 1 rule')).toHaveAttribute('title', 'Also matches the rows of: Merchant is “Uber” → Restaurants')
+    expect(within(items[2]).queryByText(/Clashes/)).not.toBeInTheDocument()
+
+    await userEvent.click(within(items[1]).getByRole('button', { name: 'Move rule up' }))
+    await waitFor(() => expect(bodies['PATCH /api/category-rules/r-2']).toEqual({ position: 0 }))
+
+    await userEvent.click(within(list).getAllByRole('button', { name: 'Delete rule' })[2])
+    await waitFor(() => expect(calls).toContain('DELETE /api/category-rules/r-3'))
+    expect(await screen.findByText('Rule deleted. 1 row went back.')).toBeInTheDocument()
+  })
+
+  it('WHEN a rule is added from the Rules list THEN it starts blank and is saved last', async () => {
+    fakeApi()
+    await openRules()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a rule' }))
+    const form = await screen.findByRole('form', { name: 'New rule' })
+    await userEvent.type(within(form).getByRole('textbox', { name: 'Text to match' }), 'uber')
+    await userEvent.selectOptions(within(form).getByRole('combobox', { name: 'File in' }), 'c-taxis')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save rule' }))
+
+    await waitFor(() =>
+      expect(bodies['POST /api/category-rules']).toEqual({ field: 'description', match: 'contains', value: 'uber', category_id: 'c-taxis' }),
+    )
+    const list = await screen.findByRole('list', { name: 'Rules' })
+    expect(await within(list).findByText('Description contains “uber” → Taxis and ride shares')).toBeInTheDocument()
+  })
+
+  it('WHEN a rule is edited THEN the form opens filled in and saves the change', async () => {
+    rules = [{ id: 'r-1', field: 'description', match: 'contains', value: 'uber', category_id: 'c-coffee', clashes_with: [] }]
+    fakeApi()
+    await openRules()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit rule' }))
+    const form = await screen.findByRole('form', { name: 'Edit rule' })
+    const text = within(form).getByRole('textbox', { name: 'Text to match' })
+    await userEvent.clear(text)
+    await userEvent.type(text, 'uber 06')
+    await waitFor(() => expect(bodies['POST /api/category-rules/preview']).toEqual({ field: 'description', match: 'contains', value: 'uber 06', category_id: 'c-coffee', id: 'r-1' }))
+    await userEvent.click(within(form).getByRole('button', { name: 'Save rule' }))
+
+    await waitFor(() =>
+      expect(bodies['PATCH /api/category-rules/r-1']).toEqual({ field: 'description', match: 'contains', value: 'uber 06', category_id: 'c-coffee' }),
+    )
   })
 })

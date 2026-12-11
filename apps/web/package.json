@@ -15,7 +15,9 @@
     "test:e2e:transactions": "playwright test e2e/transactions.e2e.ts",
     "test:e2e:transactions:watch": "SLOW_MO=400 playwright test e2e/transactions.e2e.ts --project=desktop --headed",
     "test:e2e:data-freshness": "playwright test e2e/data-freshness.e2e.ts",
-    "test:e2e:data-freshness:watch": "SLOW_MO=400 playwright test e2e/data-freshness.e2e.ts --project=desktop --headed"
+    "test:e2e:data-freshness:watch": "SLOW_MO=400 playwright test e2e/data-freshness.e2e.ts --project=desktop --headed",
+    "test:e2e:own-categories": "playwright test e2e/own-categories.e2e.ts",
+    "test:e2e:own-categories:watch": "SLOW_MO=400 playwright test e2e/own-categories.e2e.ts --project=desktop --headed"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

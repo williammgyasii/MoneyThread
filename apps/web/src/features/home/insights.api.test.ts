@@ -3,7 +3,7 @@ import { makeStore } from '@/app/store/store'
 import { homeApi } from './api'
 
 const cashFlow = { months: [{ month: '2026-11', money_in: '2500.00', money_out: '-5.40' }] }
-const spending = { month: '2026-12', total: '-32.00', categories: [{ category: 'FOOD_AND_DRINK', amount: '-32.00' }] }
+const spending = { month: '2026-12', total: '-32.00', categories: [{ id: 'c-groceries', amount: '-30.00' }, { id: null, amount: '-2.00' }] }
 const calendar = {
   month: '2026-12',
   days: [{ date: '2026-12-04', spent: '-80.00', items: [{ kind: 'bill', name: 'Plaid Credit Card', amount: null, is_transfer: false }] }],

@@ -1,10 +1,11 @@
 import { Fragment, type ComponentType } from 'react'
 import { Link, useLocation } from 'react-router'
 import { LinkBankButton } from '@/features/banks/LinkBankButton'
-import { AccountsIcon, BillsIcon, CollapseIcon, HomeIcon, PlusIcon, RecurringIcon, RefreshIcon, TransactionsIcon } from './icons'
+import { AccountsIcon, BillsIcon, CategoriesIcon, CollapseIcon, HomeIcon, PlusIcon, RecurringIcon, RefreshIcon, TransactionsIcon } from './icons'
 import { useSidebarCollapsed } from './useSidebarCollapsed'
 
-type Page = { to: string; label: string; Icon: ComponentType; also?: string[] }
+// `desktopOnly`: left out of the phone's tabs, which have room for five; the picker's "Edit categories…" still reaches it.
+type Page = { to: string; label: string; Icon: ComponentType; also?: string[]; desktopOnly?: boolean }
 
 // Groups as on the desktop column; a phone shows the same pages as tabs without the group names.
 const GROUPS: { name: string | null; pages: Page[] }[] = [
@@ -17,6 +18,7 @@ const GROUPS: { name: string | null; pages: Page[] }[] = [
     pages: [
       { to: '/accounts', label: 'Accounts', Icon: AccountsIcon },
       { to: '/transactions', label: 'Transactions', Icon: TransactionsIcon },
+      { to: '/categories', label: 'Categories', Icon: CategoriesIcon, desktopOnly: true },
     ],
   },
   {
@@ -115,7 +117,7 @@ export function Sidebar({ bank }: { bank: BankActions | null }) {
                 {name}
               </span>
             )}
-            {pages.map(({ to, label, Icon, also = [] }) => {
+            {pages.map(({ to, label, Icon, also = [], desktopOnly }) => {
               const current = pathname === to || also.includes(pathname)
               return (
                 <Link
@@ -124,7 +126,7 @@ export function Sidebar({ bank }: { bank: BankActions | null }) {
                   aria-label={label}
                   aria-current={current ? 'page' : undefined}
                   title={collapsed ? label : undefined}
-                  className={`flex flex-1 flex-col items-center gap-1 rounded-lg px-2.5 py-2 text-[0.7rem] transition-colors duration-200 md:flex-none md:flex-row md:gap-3 md:py-2 md:text-sm ${
+                  className={`${desktopOnly ? 'hidden md:flex' : 'flex'} flex-1 flex-col items-center gap-1 rounded-lg px-2.5 py-2 text-[0.7rem] transition-colors duration-200 md:flex-none md:flex-row md:gap-3 md:py-2 md:text-sm ${
                     current ? 'text-ink md:bg-raised' : 'text-ink-muted hover:text-ink md:hover:bg-raised/60'
                   }`}
                 >

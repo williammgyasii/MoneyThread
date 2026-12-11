@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { filedCategorySchema } from '@/features/categories/schemas'
 import { money } from '@/lib/wire'
 import type { TransactionFilters } from './filters'
 
@@ -17,8 +18,15 @@ export const transactionSchema = z.object({
   merchant_name: z.string().nullable(),
   amount: money,
   iso_currency_code: z.string().nullable(),
-  category: z.string().nullable(),
-  category_detailed: z.string().nullable(),
+  // His category; null until the row is first filed (just after a sync).
+  category: filedCategorySchema.nullable(),
+  // Who filed it: he did ('you'), one of his rules, or Plaid's code mapped to his list.
+  category_set_by: z.enum(['you', 'rule', 'plaid']).nullable(),
+  // Every rule that matches, when more than one does: the first filed it.
+  rule_clash: z.array(z.string()),
+  // Plaid's own category words, kept beside his.
+  plaid_category: z.string().nullable(),
+  plaid_category_detailed: z.string().nullable(),
   pending: z.boolean(),
   // The merchant's logo, on Plaid's CDN.
   logo_url: z.url().nullable(),
@@ -29,6 +37,8 @@ export const transactionSchema = z.object({
   bank: bankSchema,
   // When MoneyThread first stored the row; null for rows stored before it kept this.
   first_seen_at: z.iso.datetime({ offset: true }).nullable(),
+  // When the bank says it happened (paid, else posted); null when the bank gives no time, as most don't.
+  time: z.iso.datetime({ offset: true }).nullable(),
   // The other side of a move between the reader's own accounts, when one is found.
   counterpart: z
     .object({ id: z.string(), account: z.object({ id: z.string(), name: z.string(), mask: z.string().nullable() }) })
@@ -60,14 +70,11 @@ export const transactionsPageSchema = z.object({
   next_cursor: z.string().nullable(),
 })
 
-// What the filters can pick from: every account, and each category the reader has, most used first.
+// What the filters can pick from: every account, and each of his categories a row is in, most used first.
 export const transactionFacetsSchema = z.object({
   accounts: z.array(z.object({ id: z.string(), name: z.string(), mask: z.string().nullable(), bank: bankSchema })),
-  categories: z.array(z.object({ category: z.string(), count: z.number().int().nonnegative() })),
+  categories: z.array(z.object({ id: z.string(), count: z.number().int().nonnegative() })),
 })
-
-// When the reader last opened Transactions; null if never.
-export const lastVisitSchema = z.object({ seen_at: z.iso.datetime({ offset: true }).nullable() })
 
 export const TRANSACTION_SORTS = ['date', 'amount', 'name'] as const
 
@@ -76,5 +83,4 @@ export type TransactionDetail = z.infer<typeof transactionDetailSchema>
 export type TransactionsPage = z.infer<typeof transactionsPageSchema>
 export type TransactionSort = (typeof TRANSACTION_SORTS)[number]
 export type TransactionFacets = z.infer<typeof transactionFacetsSchema>
-export type LastVisit = z.infer<typeof lastVisitSchema>
 export type TransactionsView = { sort: TransactionSort; dir: 'asc' | 'desc'; q: string; filters: TransactionFilters }

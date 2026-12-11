@@ -1,11 +1,15 @@
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   Banknote,
   Building2,
+  BadgeDollarSign,
   Car,
   Circle,
   Clapperboard,
+  CreditCard,
+  Gift,
   HandCoins,
   Hammer,
   House,
@@ -13,6 +17,7 @@ import {
   Plane,
   Receipt,
   ShoppingBag,
+  ShoppingCart,
   Sparkles,
   Stethoscope,
   Utensils,
@@ -23,7 +28,8 @@ import { asWords } from './words'
 
 export type CategoryLook = { label: string; color: string; Icon: LucideIcon }
 
-// Plaid's primary categories (personal_finance_category v1). Each keeps its colour on every page.
+// Plaid's primary categories (personal_finance_category v1), for what still reads Plaid's words: Home's spending,
+// and a row's "Plaid says" line. Each keeps its colour on every page.
 const LOOKS: Record<string, CategoryLook> = {
   INCOME: { label: 'Income', color: '#1f8f63', Icon: Banknote },
   TRANSFER_IN: { label: 'Transfer in', color: '#0e9f8e', Icon: ArrowDownLeft },
@@ -43,6 +49,40 @@ const LOOKS: Record<string, CategoryLook> = {
   TRAVEL: { label: 'Travel', color: '#0284c7', Icon: Plane },
   RENT_AND_UTILITIES: { label: 'Rent and utilities', color: '#ca8a04', Icon: House },
   OTHER: { label: 'Other', color: '#a8a29e', Icon: Circle },
+}
+
+// The icon keys a category carries (the API's starter list names them), drawn the same everywhere.
+const ICONS: Record<string, LucideIcon> = {
+  banknote: Banknote,
+  'hand-coins': HandCoins,
+  'arrow-down-left': ArrowDownLeft,
+  'arrow-up-right': ArrowUpRight,
+  'arrow-left-right': ArrowLeftRight,
+  utensils: Utensils,
+  'shopping-bag': ShoppingBag,
+  'shopping-cart': ShoppingCart,
+  gift: Gift,
+  'badge-dollar-sign': BadgeDollarSign,
+  'credit-card': CreditCard,
+  wrench: Wrench,
+  house: House,
+  car: Car,
+  plane: Plane,
+  clapperboard: Clapperboard,
+  sparkles: Sparkles,
+  stethoscope: Stethoscope,
+  hammer: Hammer,
+  building: Building2,
+  receipt: Receipt,
+  landmark: Landmark,
+  circle: Circle,
+}
+
+export const CATEGORY_ICON_KEYS = Object.keys(ICONS)
+
+/** A category's icon; a key this page doesn't know draws as a plain circle. */
+export function categoryIcon(key: string): LucideIcon {
+  return ICONS[key] ?? Circle
 }
 
 /** How a Plaid category looks: its words, colour and icon. One Plaid hasn't sent before reads as words, in grey. */

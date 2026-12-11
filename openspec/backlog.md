@@ -6,7 +6,7 @@ Ideas William has raised, in the order he wants them. Each becomes an OpenSpec c
 
 Done on prod-copy (4,113 → 132 rows). Prod 12-05: migrated and the day set; the old rows go at the first sync.
 
-## 2. Your own categories, grouped as income and expense (raised 12-05, to explore)
+## 2. Your own categories, grouped as income and expense (built 12-05, change `own-categories`; prod waits for two decisions and the release)
 
 William wants to file transactions the way he thinks of them, not the way Plaid does, so a budget can track them.
 

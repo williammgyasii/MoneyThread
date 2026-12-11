@@ -14,13 +14,9 @@ from moneythread.platform.database import Database
 from moneythread.platform.models import User
 from moneythread.platform.money_json import money
 from moneythread.platform.money_json import month as month_json
+from moneythread.platform.months import reader_today
 
 router = APIRouter(prefix="/api")
-
-
-def reader_today(today: dt.date | None) -> dt.date:
-    """The app sends the reader's own date, so a month or a day ends when theirs does."""
-    return today or dt.datetime.now(dt.UTC).date()
 
 
 Month = Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM")]
@@ -99,7 +95,9 @@ def spending_json(spending: Spending) -> dict:
     return {
         "month": month_json(spending.month),
         "total": money(spending.total),
-        "categories": [{"category": c.category, "amount": money(c.amount)} for c in spending.categories],
+        "categories": [
+            {"id": str(c.category_id) if c.category_id else None, "amount": money(c.amount)} for c in spending.categories
+        ],
     }
 
 

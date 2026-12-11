@@ -43,6 +43,17 @@ class TransferCandidate:
 
 
 @dataclass(frozen=True)
+class FiledCategory:
+    """The reader's category a row is filed in, with its type."""
+
+    id: UUID
+    name: str
+    type: str
+    color: str
+    icon: str
+
+
+@dataclass(frozen=True)
 class TransactionView:
     id: UUID
     account_id: UUID
@@ -67,6 +78,14 @@ class TransactionView:
     balance_after: Decimal | None
     # When MoneyThread first stored the row; None for rows stored before it kept this (2026-12-05).
     first_seen_at: dt.datetime | None
+    # The bank's own times, when it gives them; most banks don't.
+    datetime: dt.datetime | None
+    authorized_datetime: dt.datetime | None
+    # The reader's category, who chose it ('you', a 'rule' or 'plaid'), and every rule that matched when more than one
+    # did; None until the row is first filed.
+    filed: FiledCategory | None
+    category_set_by: str | None
+    rule_clash: tuple[UUID, ...] | None
     # The other side of a move between the reader's own accounts, when one is found.
     counterpart: TransferSide | None = None
 
@@ -78,8 +97,6 @@ class TransactionDetail:
     row: TransactionView
     account_type: str
     account_subtype: str | None
-    datetime: dt.datetime | None
-    authorized_datetime: dt.datetime | None
     website: str | None
     category_confidence: str | None
     original_description: str | None
@@ -125,12 +142,11 @@ class TransactionQuery:
     after: TransactionCursor | None = None
     # Filters; empty means any. A row must match every one that is set.
     account_ids: tuple[UUID, ...] = ()
-    categories: tuple[str, ...] = ()
+    category_ids: tuple[UUID, ...] = ()
     direction: Direction | None = None
     pending: bool | None = None
-    # Both ends included.
-    since: dt.date | None = None
-    until: dt.date | None = None
+    # Months by their first day.
+    months: tuple[dt.date, ...] = ()
     hide_own_transfers: bool = False
 
 
@@ -155,7 +171,35 @@ class FilterAccount:
 
 @dataclass(frozen=True)
 class CategoryCount:
-    category: str
+    category_id: UUID
+    count: int
+
+
+@dataclass(frozen=True)
+class CategoryTotal:
+    """What the settled rows filed in one category add up to: money in positive, money out negative."""
+
+    category_id: UUID
+    type: str
+    total: Decimal
+    count: int
+
+
+@dataclass(frozen=True)
+class MonthTotal:
+    """One category's settled rows in one month, by its first day."""
+
+    month: dt.date
+    total: Decimal
+    count: int
+
+
+@dataclass(frozen=True)
+class MerchantTotal:
+    """One category's settled rows from one merchant, named as the table names a row."""
+
+    name: str
+    total: Decimal
     count: int
 
 

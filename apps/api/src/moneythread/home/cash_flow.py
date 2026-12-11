@@ -5,16 +5,11 @@ from moneythread.home import totals_store
 from moneythread.home.models import MonthFlow
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
+from moneythread.platform.months import months_back
 from moneythread.transactions.models import OWN_TRANSFERS
 
 ZERO = Decimal("0.00")
 MONTHS = 6
-
-
-def months_back(today: dt.date, count: int) -> list[dt.date]:
-    """The first day of this month and the `count - 1` before it, oldest first."""
-    index = today.year * 12 + today.month - 1
-    return [dt.date(i // 12, i % 12 + 1, 1) for i in range(index - count + 1, index + 1)]
 
 
 def fill_months(months: list[dt.date], totals: dict[dt.date, tuple[Decimal, Decimal]]) -> list[MonthFlow]:

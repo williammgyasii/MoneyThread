@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import insert
 
 from moneythread.banks.plaid_client import RecurringStreams
+from moneythread.categories import categories_store
 from moneythread.home.calendar import load_calendar
 from moneythread.home.cash_flow import load_cash_flow
 from moneythread.home.dashboard import load_dashboard
@@ -89,11 +90,20 @@ async def test_when_cash_flow_is_loaded_then_each_of_six_months_has_its_money_in
     ]
 
 
-async def test_when_spending_is_loaded_then_it_is_this_months_money_out_by_category(database, user_with_history):
+async def category_named(database, user, name: str):
+    listed = await database.run(lambda connection: categories_store.list_categories(connection, user.id))
+    return next(category.id for category in listed if category.name == name)
+
+
+async def test_when_spending_is_loaded_then_it_is_this_months_expenses_by_his_category_with_refunds_taken_off(
+    database, user_with_history
+):
     spending = await load_spending(database, user_with_history, TODAY)
 
-    assert (spending.month, spending.total) == (D(2026, 12, 1), Decimal("-32.00"))
-    assert spending.categories == [CategoryAmount("FOOD_AND_DRINK", Decimal("-32.00"))]
+    groceries = await category_named(database, user_with_history, "Groceries")
+    eating_out = await category_named(database, user_with_history, "Eating out")
+    assert (spending.month, spending.total) == (D(2026, 12, 1), Decimal("-25.00"))
+    assert spending.categories == [CategoryAmount(groceries, Decimal("-13.00")), CategoryAmount(eating_out, Decimal("-12.00"))]
 
 
 async def test_when_a_month_had_a_transfer_a_pending_charge_and_pay_then_spending_counts_none_of_them(
@@ -101,7 +111,8 @@ async def test_when_a_month_had_a_transfer_a_pending_charge_and_pay_then_spendin
 ):
     spending = await load_spending(database, user_with_history, D(2026, 11, 30))
 
-    assert spending.categories == [CategoryAmount("TRANSPORTATION", Decimal("-5.40"))]
+    transport = await category_named(database, user_with_history, "Transport")
+    assert spending.categories == [CategoryAmount(transport, Decimal("-5.40"))]
 
 
 async def test_when_nothing_is_linked_then_cash_flow_is_six_empty_months_and_nothing_was_spent(database, new_user):

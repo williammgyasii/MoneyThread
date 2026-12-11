@@ -3,6 +3,7 @@ const dayFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numer
 const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 const dateTimeFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 const momentFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const clockFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
 
 /** 2026-11-30 → Nov 30. */
 export function formatDay(isoDate: string): string {
@@ -17,6 +18,11 @@ export function formatDate(isoDate: string): string {
 /** 2026-12-03T06:04:00Z → Dec 3, 1:04 AM, in the reader's own time zone. */
 export function formatMoment(isoDateTime: string): string {
   return momentFormat.format(new Date(isoDateTime))
+}
+
+/** 2026-12-05T14:12:00Z → 9:12 AM, in the reader's own time zone. */
+export function formatClock(isoDateTime: string): string {
+  return clockFormat.format(new Date(isoDateTime))
 }
 
 /** 2026-11-30T18:04:00Z → Nov 30, 2026, 1:04 PM, in the reader's own time zone. */
@@ -79,6 +85,17 @@ export function addMonths(month: string, count: number): string {
   const day = firstOf(month)
   day.setUTCMonth(day.getUTCMonth() + count)
   return day.toISOString().slice(0, 7)
+}
+
+/** The `count` months up to `today`'s, newest first: 2026-12-05 → 2026-12, 2026-11 … 2026-07. */
+export function recentMonths(today: string, count = 6): string[] {
+  const month = today.slice(0, 7)
+  return Array.from({ length: count }, (_, index) => addMonths(month, -index))
+}
+
+/** A month's tag: Nov in this year, Dec 2025 in another. */
+export function monthTag(month: string, today: string): string {
+  return month.slice(0, 4) === today.slice(0, 4) ? formatMonthShort(month) : formatMonth(month)
 }
 
 /** What Home says at the top: 5 to 11 is morning, noon to 4 afternoon, and the rest evening. */

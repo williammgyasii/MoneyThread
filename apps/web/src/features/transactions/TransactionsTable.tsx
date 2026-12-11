@@ -1,43 +1,65 @@
-import { createColumnHelper, rowSortingFeature, tableFeatures, useTable, type SortingState, type Updater } from '@tanstack/react-table'
+import {
+  columnVisibilityFeature,
+  createColumnHelper,
+  rowSortingFeature,
+  tableFeatures,
+  useTable,
+  type SortingState,
+  type Updater,
+} from '@tanstack/react-table'
 import { useMemo } from 'react'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
+import { CategoryBadge } from '@/components/CategoryBadge'
 import { Logo } from '@/components/Logo'
+import { CategoryPicker } from '@/features/categories/CategoryPicker'
+import type { FiledCategory } from '@/features/categories/schemas'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { categoryLook } from '@/lib/categories'
 import { formatDate } from '@/lib/dates'
 import { formatAmount, formatBalance } from '@/lib/money'
-import { money, moneyIn, newBadge, pendingBadge } from '@/lib/ui'
-import { CategoryBadge } from './CategoryBadge'
-import { isNewSince } from './newSince'
+import { clashBadge, money, moneyIn, newBadge, pendingBadge } from '@/lib/ui'
+import { categoryColor, categoryName } from './category'
+import type { ColumnChoice } from './columnChoice'
+import { isNew } from './isNew'
+import { rowTime } from './rowTime'
 import type { Transaction, TransactionSort, TransactionsView } from './schemas'
 import { transferLabel } from './transfer'
 
-const features = tableFeatures({ rowSortingFeature })
+const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature })
 const column = createColumnHelper<typeof features, Transaction>()
 
-// Dates and amounts start newest and biggest; names start at A. `lastVisit` marks the rows that are new since it.
-const columnsSince = (lastVisit: string | null) => column.columns([
+type OnPick = (transaction: Transaction, category: FiledCategory | null) => void
+
+// Dates and amounts start newest and biggest; names start at A.
+const columnsFor = (onPick: OnPick) => column.columns([
   column.accessor('date', {
     header: 'Date',
     sortDescFirst: true,
-    cell: ({ row }) => <span className="text-ink-muted">{formatDate(row.original.date)}</span>,
+    cell: ({ row }) => <When transaction={row.original} />,
   }),
   column.accessor((transaction) => transaction.merchant_name ?? transaction.name, {
     id: 'name',
     header: 'Description',
     sortDescFirst: false,
-    cell: ({ row }) => <Description transaction={row.original} isNew={isNewSince(row.original, lastVisit)} />,
+    cell: ({ row }) => <Description transaction={row.original} isNew={isNew(row.original)} />,
   }),
   column.accessor('category', {
     header: 'Category',
     enableSorting: false,
-    cell: ({ row }) => <CategoryBadge category={row.original.category} />,
+    cell: ({ row }) => <CategoryCell transaction={row.original} onPick={onPick} />,
   }),
   column.accessor((transaction) => transaction.account.name, {
     id: 'account',
     header: 'Account',
     enableSorting: false,
     cell: ({ row }) => <AccountCell transaction={row.original} />,
+  }),
+  column.accessor('authorized_date', {
+    id: 'paid_on',
+    header: 'Paid on',
+    enableSorting: false,
+    cell: ({ row }) => (
+      <span className="text-ink-muted">{row.original.authorized_date ? formatDate(row.original.authorized_date) : ''}</span>
+    ),
   }),
   column.accessor('amount', {
     header: 'Amount',
@@ -66,8 +88,35 @@ const LAYOUT: Record<string, string> = {
   name: '',
   category: 'hidden w-44 md:table-cell',
   account: 'hidden w-52 lg:table-cell',
+  paid_on: 'hidden w-28 md:table-cell',
   amount: 'w-28 text-right',
   balance_after: 'hidden w-28 text-right sm:table-cell',
+}
+
+function CategoryCell({ transaction, onPick }: { transaction: Transaction; onPick: OnPick }) {
+  const { category } = transaction
+  return (
+    <CategoryPicker
+      label={`Category: ${category?.name ?? 'none yet'}`}
+      value={category}
+      pickedByHand={transaction.category_set_by === 'you'}
+      onPick={(picked) => onPick(transaction, picked)}
+      className="flex hover:opacity-80"
+    >
+      {category ? <CategoryBadge {...category} /> : <span className="text-ink-muted">Choose…</span>}
+      {transaction.rule_clash.length > 1 && <span className={clashBadge}>{transaction.rule_clash.length} rules match</span>}
+    </CategoryPicker>
+  )
+}
+
+function When({ transaction }: { transaction: Transaction }) {
+  const time = rowTime(transaction)
+  return (
+    <span className="flex flex-col text-ink-muted">
+      <span className="truncate">{formatDate(transaction.date)}</span>
+      {time && <span className="truncate text-xs text-ink-muted/80">{time}</span>}
+    </span>
+  )
 }
 
 function Description({ transaction, isNew }: { transaction: Transaction; isNew: boolean }) {
@@ -75,7 +124,7 @@ function Description({ transaction, isNew }: { transaction: Transaction; isNew: 
   const transfer = transferLabel(transaction)
   return (
     <span className="flex min-w-0 items-center gap-2.5">
-      <Logo src={transaction.logo_url} name={shown} color={categoryLook(transaction.category)?.color ?? null} tone="soft" />
+      <Logo src={transaction.logo_url} name={shown} color={categoryColor(transaction)} tone="soft" />
       <span className="flex min-w-0 flex-col">
         <span className="flex min-w-0 items-center">
           {/* The row opens on a click anywhere; this button is the way in from the keyboard. */}
@@ -96,7 +145,7 @@ function Description({ transaction, isNew }: { transaction: Transaction; isNew: 
           <span className="truncate text-xs text-ink-muted md:hidden">
             {isNew && <span className="text-brand">New · </span>}
             {transaction.pending && <span className="text-warn">Pending · </span>}
-            {categoryLook(transaction.category)?.label}
+            {categoryName(transaction)}
           </span>
         )}
       </span>
@@ -124,13 +173,13 @@ type Props = {
   view: TransactionsView
   onSort: (order: Pick<TransactionsView, 'sort' | 'dir'>) => void
   onOpen: (id: string) => void
-  // The reader's previous visit; rows first seen after it are tagged New.
-  lastVisit: string | null
+  onPick: OnPick
+  columns: ColumnChoice
 }
 
 /** The rows the server already sorted; a header click asks the server for the other order. */
-export function TransactionsTable({ transactions, view, onSort, onOpen, lastVisit }: Props) {
-  const columns = useMemo(() => columnsSince(lastVisit), [lastVisit])
+export function TransactionsTable({ transactions, view, onSort, onOpen, onPick, columns: shown }: Props) {
+  const columns = useMemo(() => columnsFor(onPick), [onPick])
   const sorting: SortingState = [{ id: view.sort, desc: view.dir === 'desc' }]
 
   function changeSorting(updater: Updater<SortingState>) {
@@ -143,7 +192,7 @@ export function TransactionsTable({ transactions, view, onSort, onOpen, lastVisi
     columns,
     data: transactions,
     getRowId: (transaction) => transaction.id,
-    state: { sorting },
+    state: { sorting, columnVisibility: shown },
     onSortingChange: changeSorting,
     manualSorting: true,
     enableSortingRemoval: false,
@@ -155,7 +204,7 @@ export function TransactionsTable({ transactions, view, onSort, onOpen, lastVisi
       <TableHeader>
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id} className="border-line hover:bg-transparent">
-            {group.headers.map((header) => {
+            {group.headers.filter((header) => header.column.getIsVisible()).map((header) => {
               const sorted = header.column.getIsSorted()
               return (
                 <TableHead
@@ -184,7 +233,7 @@ export function TransactionsTable({ transactions, view, onSort, onOpen, lastVisi
       <TableBody>
         {table.getRowModel().rows.map((row) => (
           <TableRow key={row.id} className="cursor-pointer border-line hover:bg-raised/60" onClick={() => onOpen(row.id)}>
-            {row.getAllCells().map((cell) => (
+            {row.getVisibleCells().map((cell) => (
               <TableCell
                 key={cell.id}
                 className={`${LAYOUT[cell.column.id]} truncate py-2.5`}

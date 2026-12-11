@@ -1,26 +1,14 @@
 // Recharts is heavy, so the dashboard loads this module on its own, after the page has shown.
 import { Area, AreaChart, Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { NetWorthHistory } from '@/features/home/schemas'
+import { dollars, INK, MUTED, tooltipStyle } from '@/lib/chartStyle'
 import { prefersReducedMotion } from '@/lib/motion'
 
 export type MonthBar = { label: string; moneyIn: number; moneyOut: number }
 export type Slice = { name: string; value: number; color: string }
 
-const INK = '#18181b'
-const MUTED = '#71717a'
 const GAIN = '#1f8f63'
 const ACCENT = '#3b6cf6'
-
-const tooltipStyle = {
-  background: '#ffffff',
-  border: '1px solid #ebebee',
-  borderRadius: 12,
-  boxShadow: '0 4px 16px rgb(24 24 27 / 0.06)',
-  color: INK,
-  fontSize: 12,
-}
-
-const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
 export function CashFlowChart({ months }: { months: MonthBar[] }) {
   const animate = !prefersReducedMotion()

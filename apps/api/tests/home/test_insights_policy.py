@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from moneythread.home.calendar import calendar_days, occurrences
-from moneythread.home.cash_flow import fill_months, months_back
+from moneythread.home.cash_flow import fill_months
 from moneythread.home.models import CalendarItem, CategoryAmount, MonthFlow
 from moneythread.home.spending import top_categories
 from moneythread.planning.models import LiabilityView, RecurringStreamView
@@ -13,14 +13,6 @@ from moneythread.transactions.transfers import is_own_transfer
 
 D = dt.date
 DECEMBER = D(2026, 12, 1)
-
-
-def test_when_six_months_are_asked_for_then_they_end_with_this_month_oldest_first():
-    assert months_back(D(2026, 12, 3), 6) == [D(2026, m, 1) for m in range(7, 13)]
-
-
-def test_when_the_months_cross_new_year_then_they_run_on_from_last_year():
-    assert months_back(D(2026, 2, 10), 3) == [D(2025, 12, 1), D(2026, 1, 1), D(2026, 2, 1)]
 
 
 def test_when_a_month_had_no_transactions_then_it_is_still_there_with_nothing_in_or_out():
@@ -34,35 +26,37 @@ def test_when_a_month_had_no_transactions_then_it_is_still_there_with_nothing_in
     ]
 
 
-def test_when_there_are_more_than_five_categories_then_the_biggest_five_lead_and_the_rest_are_other():
+TRAVEL, EATING_OUT, ENTERTAINMENT, TRANSPORT, SHOPPING, HEALTH = (uuid4() for _ in range(6))
+
+
+def test_when_there_are_more_than_five_categories_then_the_biggest_five_lead_and_the_rest_have_no_category():
     rows = [
-        ("TRAVEL", Decimal("-350.00")),
-        ("FOOD_AND_DRINK", Decimal("-450.00")),
-        ("ENTERTAINMENT", Decimal("-100.00")),
-        ("TRANSPORTATION", Decimal("-50.00")),
-        ("SHOPPING", Decimal("-300.00")),
-        ("MEDICAL", Decimal("-150.00")),
-        (None, Decimal("-20.00")),
+        (TRAVEL, Decimal("-350.00")),
+        (EATING_OUT, Decimal("-450.00")),
+        (ENTERTAINMENT, Decimal("-100.00")),
+        (TRANSPORT, Decimal("-50.00")),
+        (SHOPPING, Decimal("-300.00")),
+        (HEALTH, Decimal("-150.00")),
     ]
 
     total, categories = top_categories(rows)
 
-    assert total == Decimal("-1420.00")
+    assert total == Decimal("-1400.00")
     assert categories == [
-        CategoryAmount("FOOD_AND_DRINK", Decimal("-450.00")),
-        CategoryAmount("TRAVEL", Decimal("-350.00")),
-        CategoryAmount("SHOPPING", Decimal("-300.00")),
-        CategoryAmount("MEDICAL", Decimal("-150.00")),
-        CategoryAmount("ENTERTAINMENT", Decimal("-100.00")),
-        CategoryAmount("OTHER", Decimal("-70.00")),
+        CategoryAmount(EATING_OUT, Decimal("-450.00")),
+        CategoryAmount(TRAVEL, Decimal("-350.00")),
+        CategoryAmount(SHOPPING, Decimal("-300.00")),
+        CategoryAmount(HEALTH, Decimal("-150.00")),
+        CategoryAmount(ENTERTAINMENT, Decimal("-100.00")),
+        CategoryAmount(None, Decimal("-50.00")),
     ]
 
 
-def test_when_there_are_five_categories_or_fewer_then_there_is_no_other():
-    total, categories = top_categories([("TRAVEL", Decimal("-10.00")), (None, Decimal("-5.00"))])
+def test_when_there_are_five_categories_or_fewer_then_there_is_no_rest():
+    total, categories = top_categories([(TRAVEL, Decimal("-10.00")), (TRANSPORT, Decimal("-5.00"))])
 
     assert total == Decimal("-15.00")
-    assert categories == [CategoryAmount("TRAVEL", Decimal("-10.00")), CategoryAmount("OTHER", Decimal("-5.00"))]
+    assert categories == [CategoryAmount(TRAVEL, Decimal("-10.00")), CategoryAmount(TRANSPORT, Decimal("-5.00"))]
 
 
 def test_when_nothing_was_spent_then_the_total_is_zero_and_there_are_no_categories():

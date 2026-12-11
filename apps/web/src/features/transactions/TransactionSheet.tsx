@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
+import { CategoryBadge } from '@/components/CategoryBadge'
 import { Logo } from '@/components/Logo'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -10,7 +11,9 @@ import { formatAmount, formatBalance } from '@/lib/money'
 import { eyebrow, figure, money, moneyIn, muted, pendingBadge, quietButton, transferBadge } from '@/lib/ui'
 import { asWords } from '@/lib/words'
 import { useGetTransactionQuery } from './api'
-import { CategoryBadge } from './CategoryBadge'
+import { CategoryPicker } from '@/features/categories/CategoryPicker'
+import type { FiledCategory } from '@/features/categories/schemas'
+import { categoryColor } from './category'
 import type { Transaction, TransactionDetail } from './schemas'
 import { transferLabel } from './transfer'
 
@@ -22,10 +25,11 @@ type Props = {
   onOpen: (id: string) => void
   // The reader's banks, for when Plaid last reached the row's.
   bankLinks: BankLink[]
+  onPick: (transaction: Transaction, category: FiledCategory | null) => void
 }
 
 /** Everything kept about one transaction, beside the table. */
-export function TransactionSheet({ openId, row, onClose, onOpen, bankLinks }: Props) {
+export function TransactionSheet({ openId, row, onClose, onOpen, bankLinks, onPick }: Props) {
   // Keeps the last one while the sheet slides away, so it doesn't empty as it goes.
   const [shownId, setShownId] = useState(openId)
   if (openId !== null && openId !== shownId) setShownId(openId)
@@ -34,16 +38,16 @@ export function TransactionSheet({ openId, row, onClose, onOpen, bankLinks }: Pr
     <Sheet open={openId !== null} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md">
         {shownId !== null && (
-          <SheetBody id={shownId} row={row?.id === shownId ? row : undefined} onOpen={onOpen} bankLinks={bankLinks} />
+          <SheetBody id={shownId} row={row?.id === shownId ? row : undefined} onOpen={onOpen} bankLinks={bankLinks} onPick={onPick} />
         )}
       </SheetContent>
     </Sheet>
   )
 }
 
-type BodyProps = Pick<Props, 'onOpen' | 'bankLinks'> & { id: string; row: Transaction | undefined }
+type BodyProps = Pick<Props, 'onOpen' | 'bankLinks' | 'onPick'> & { id: string; row: Transaction | undefined }
 
-function SheetBody({ id, row, onOpen, bankLinks }: BodyProps) {
+function SheetBody({ id, row, onOpen, bankLinks, onPick }: BodyProps) {
   const { data: detail, isError } = useGetTransactionQuery(id)
   const shown = detail ?? row
 
@@ -70,7 +74,7 @@ function SheetBody({ id, row, onOpen, bankLinks }: BodyProps) {
   return (
     <>
       <SheetHeader className="gap-4 border-b border-line p-6">
-        <Logo src={shown.logo_url} name={name} color={categoryLook(shown.category)?.color ?? null} tone="soft" className="size-12 rounded-xl text-lg" />
+        <Logo src={shown.logo_url} name={name} color={categoryColor(shown)} tone="soft" className="size-12 rounded-xl text-lg" />
         <div className="min-w-0">
           <SheetTitle className="truncate text-lg font-semibold">{name}</SheetTitle>
           <SheetDescription>{formatDate(shown.date)}</SheetDescription>
@@ -95,12 +99,17 @@ function SheetBody({ id, row, onOpen, bankLinks }: BodyProps) {
           </div>
         )}
       </SheetHeader>
-      {detail ? <Details detail={detail} bankLinks={bankLinks} /> : <Skeleton className="m-6 h-40" />}
+      {detail ? <Details detail={detail} bankLinks={bankLinks} onPick={onPick} /> : <Skeleton className="m-6 h-40" />}
     </>
   )
 }
 
-function Details({ detail, bankLinks }: { detail: TransactionDetail; bankLinks: BankLink[] }) {
+function plaidWords({ plaid_category, plaid_category_detailed }: TransactionDetail): string | null {
+  const words = [categoryLook(plaid_category)?.label, detailedLabel(plaid_category, plaid_category_detailed)]
+  return words.filter(Boolean).join(' · ') || null
+}
+
+function Details({ detail, bankLinks, onPick }: { detail: TransactionDetail } & Pick<Props, 'bankLinks' | 'onPick'>) {
   const currency = detail.iso_currency_code
   const account = detail.account.mask ? `${detail.account.name} ••${detail.account.mask}` : detail.account.name
   const checkedAt = bankLinks.find((bank) => bank.id === detail.bank.id)?.plaid_checked_at
@@ -130,8 +139,20 @@ function Details({ detail, bankLinks }: { detail: TransactionDetail; bankLinks: 
       <Section
         title="Category"
         rows={[
-          ['Category', detail.category && <CategoryBadge category={detail.category} />],
-          ['Detail', detailedLabel(detail.category, detail.category_detailed)],
+          [
+            'Category',
+            <CategoryPicker
+              key="category"
+              label={`Category: ${detail.category?.name ?? 'none yet'}`}
+              value={detail.category}
+              pickedByHand={detail.category_set_by === 'you'}
+              onPick={(category) => onPick(detail, category)}
+              className="inline-flex"
+            >
+              {detail.category ? <CategoryBadge {...detail.category} /> : <span className="text-ink-muted">Choose…</span>}
+            </CategoryPicker>,
+          ],
+          ['Plaid says', plaidWords(detail)],
           ['Confidence', detail.category_confidence && asWords(detail.category_confidence)],
         ]}
       />

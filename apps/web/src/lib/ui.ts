@@ -30,6 +30,8 @@ export const billBadge = `${badge} bg-warn/15 text-warn`
 // Not yet settled: the amount can still change, and it isn't in the balance.
 export const pendingBadge = `${badge} bg-warn/15 text-warn`
 export const newBadge = `${badge} bg-brand/15 text-brand`
+// More than one of his rules matches: the first won, and the overlap wants fixing.
+export const clashBadge = `${badge} bg-warn/15 text-warn`
 
 const button =
   'rounded-xl px-3.5 py-2 text-sm font-medium transition-colors duration-200 disabled:cursor-default disabled:opacity-60'
@@ -38,5 +40,12 @@ export const primaryButton = `${button} bg-ink text-surface hover:bg-ink/85`
 export const quietButton = 'rounded-lg px-2 py-1 text-xs text-ink-muted transition-colors hover:bg-raised hover:text-ink'
 // A small pill in a row of choices (1W 1M 3M); the chosen one is filled.
 export const pill = 'mx-auto rounded-md px-3 py-1 font-mono text-[11px] tracking-wider text-ink-muted transition-colors duration-200 hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink'
+
+// A menu that opens from a button: flat and rounded, on the page's own surface with a hairline edge, so it reads as
+// part of the page rather than floating over it.
+export const flatMenu = 'rounded-2xl bg-surface p-1.5 text-ink shadow-none ring-1 ring-line'
+export const menuButton =
+  'inline-flex items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1.5 text-sm ring-1 ring-line transition-colors hover:bg-raised aria-expanded:bg-raised'
+export const menuOption = 'flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-raised'
 
 export const notice = 'rounded-xl bg-warn/10 px-4 py-3 text-sm text-warn ring-1 ring-warn/25'

@@ -15,7 +15,7 @@
 
 ## Checks after
 
-- [ ] Smoke check passes.
+- [x] Smoke check passes (12-12, Worker 4b1bd805).
 - [ ] On the live site, Transactions with December tagged shows the week tags Dec 1–6 … Dec 28–31 and a header per week.
 - [ ] Opening a category with December tagged draws five bars labelled by week.
 

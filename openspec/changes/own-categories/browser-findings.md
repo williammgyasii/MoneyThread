@@ -69,3 +69,16 @@ Spec `e2e/own-categories.e2e.ts`, desktop, `-g "Group 5"` (the new case sits wit
   (`MONEYTHREAD_DATA=prod-copy`); its cleanup removed the Second job it made on dev. Re-run on prod-copy passed.
 - Where a new row goes once its category is archived has no browser case: no sync brings a new row on demand, so the
   live-API test (hand a row back with Transport archived → Other) proves it.
+
+## 2026-12-12: the Rules sheet holds long rules (`npm run test:e2e:rules-sheet`)
+
+7 passed, 1 skipped (the phone-only test on desktop), 33 s, on prod-copy.
+
+- WHEN a rule is as long as a bank description THEN the sheet no longer runs off the screen: **fixed**. The list was a
+  grid whose column grew to the longest unbroken line (`grid-cols-1` lets it shrink); before, a Delete button sat at
+  x = 1820 on a 1280-wide screen, and his own "Deposit from 360 Checking…" rule already overflowed.
+- WHEN the list opens THEN each rule has its number, a line between rules, and its category as a badge: **fixed**.
+- WHEN categories are still loading THEN no rule says "a category that's gone": **fixed** (it said so for a moment).
+- WHEN the sheet opens on a phone THEN it takes the whole width: **fixed** (it took three quarters; badges read "Ch…").
+- WHEN Group 13 runs first after the API reloads THEN it can time out waiting for the list: **open, local only**. The
+  Python Worker restarts after files in `apps/api` change; the rerun passed.

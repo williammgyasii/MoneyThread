@@ -4,7 +4,12 @@ const FIELD_WORDS: Record<Rule['field'], string> = { description: 'Description',
 
 /** A rule as a sentence: Description contains “taptap” → Family support. */
 export function ruleSummary(rule: RuleDraft, categoryName: string | undefined) {
-  return `${FIELD_WORDS[rule.field]} ${rule.match} “${rule.value}” → ${categoryName ?? 'a category that’s gone'}`
+  return `${ruleTest(rule)} “${rule.value}” → ${categoryName ?? 'a category that’s gone'}`
+}
+
+/** What a rule looks at and how: Description contains. */
+export function ruleTest(rule: RuleDraft) {
+  return `${FIELD_WORDS[rule.field]} ${rule.match}`
 }
 
 /** The rule a pick suggests: the merchant's whole name when the bank gave one, else the description. */

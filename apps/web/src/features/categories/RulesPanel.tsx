@@ -5,7 +5,7 @@ import { RulesList } from './RulesList'
 export function RulesPanel({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full overflow-y-auto bg-canvas sm:max-w-xl data-[side=right]:sm:max-w-xl">
+      <SheetContent className="overflow-y-auto bg-canvas data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
         <SheetHeader>
           <SheetTitle className="text-lg font-semibold">Rules</SheetTitle>
         </SheetHeader>

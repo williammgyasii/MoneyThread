@@ -323,7 +323,10 @@ test.describe('Group 6: rules file rows for him (the root acceptance)', () => {
   test('WHEN the Rules list opens THEN the TapTap rule reads as a sentence and is not in a clash', async ({ page }, info) => {
     test.skip(info.project.name === 'phone', 'reads the rule the test above made')
     await page.goto('/transactions')
-    const rule = (await openRules(page)).getByRole('list', { name: 'Rules' }).getByRole('listitem').filter({ hasText: 'Description contains “taptap” → Family support' })
+    const rule = (await openRules(page))
+      .getByRole('list', { name: 'Rules' })
+      .getByRole('listitem')
+      .filter({ has: page.locator('[title="Description contains “taptap” → Family support"]') })
 
     await expect(rule).toHaveCount(1)
     await expect(rule.getByText(/Clashes with/)).toHaveCount(0)
@@ -572,7 +575,7 @@ test.describe('Group 13: rules live on Transactions', () => {
     await form.getByRole('textbox', { name: 'Text to match' }).fill(NOWHERE)
     await form.getByRole('combobox', { name: 'File in' }).selectOption({ label: 'Other' })
     await form.getByRole('button', { name: 'Save rule' }).click()
-    await expect(sheet.getByRole('list', { name: 'Rules' }).getByText(`Description contains “${NOWHERE}” → Other`)).toBeVisible()
+    await expect(sheet.getByRole('list', { name: 'Rules' }).getByTitle(`Description contains “${NOWHERE}” → Other`)).toBeVisible()
     await page.screenshot({ path: `e2e/results/own-categories-rules-${info.project.name}.png` })
 
     const rule = sheet.getByRole('list', { name: 'Rules' }).getByRole('listitem').filter({ hasText: NOWHERE })

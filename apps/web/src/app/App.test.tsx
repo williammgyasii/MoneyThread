@@ -2798,7 +2798,7 @@ describe('Rules file rows for him', () => {
 
     const sheet = await openRules()
 
-    expect(await within(sheet).findByText('Description contains “uber” → Taxis and ride shares')).toBeInTheDocument()
+    expect(await within(sheet).findByTitle('Description contains “uber” → Taxis and ride shares')).toBeInTheDocument()
     expect(within(sheet).getByRole('button', { name: 'Add a rule' })).toBeInTheDocument()
   })
 
@@ -2913,7 +2913,7 @@ describe('Rules file rows for him', () => {
 
     const list = await screen.findByRole('list', { name: 'Rules' })
     const items = await within(list).findAllByRole('listitem')
-    expect(items.map((item) => item.querySelector('[data-rule-summary]')?.textContent)).toEqual([
+    expect(items.map((item) => item.querySelector('[data-rule-summary]')?.getAttribute('title'))).toEqual([
       'Description contains “uber” → Coffee',
       'Merchant is “Uber” → Restaurants',
       'Description contains “payroll” → Paycheck',
@@ -2943,7 +2943,7 @@ describe('Rules file rows for him', () => {
       expect(bodies['POST /api/category-rules']).toEqual({ field: 'description', match: 'contains', value: 'uber', category_id: 'c-taxis' }),
     )
     const list = await screen.findByRole('list', { name: 'Rules' })
-    expect(await within(list).findByText('Description contains “uber” → Taxis and ride shares')).toBeInTheDocument()
+    expect(await within(list).findByTitle('Description contains “uber” → Taxis and ride shares')).toBeInTheDocument()
   })
 
   it('WHEN a rule is edited THEN the form opens filled in and saves the change', async () => {

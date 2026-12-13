@@ -4,6 +4,7 @@ import sys
 # written there by a test run would count as changes.
 sys.dont_write_bytecode = True
 
+import datetime as dt  # noqa: E402
 import os  # noqa: E402
 from pathlib import Path  # noqa: E402
 import uuid  # noqa: E402
@@ -18,6 +19,7 @@ from moneythread.platform import users_store
 from moneythread.platform.database import Database, engine_from_url
 
 NEON_API = "https://console.neon.tech/api/v2"
+TEST_BRANCH_LIFETIME = dt.timedelta(hours=2)
 API_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,21 +30,30 @@ def anyio_backend():
 
 @pytest.fixture(scope="session")
 def neon_branch_url():
-    """A Neon branch with the main branch's schema and none of its rows, deleted after the run."""
+    """A Neon branch with the main branch's schema and none of its rows, deleted after the run.
+
+    Schema-only branches are root branches, and the Free plan allows three with main among them, so a
+    run cancelled before its teardown would hold a slot for good; the expiry hands it back."""
     api_key = os.environ.get("NEON_API_KEY")
     project_id = os.environ.get("NEON_PROJECT_ID")
     if not api_key or not project_id:
         pytest.skip("NEON_API_KEY and NEON_PROJECT_ID are needed for tests against Neon")
 
     neon = httpx.Client(base_url=NEON_API, headers={"Authorization": f"Bearer {api_key}"}, timeout=60)
+    expires_at = dt.datetime.now(dt.UTC) + TEST_BRANCH_LIFETIME
     created = neon.post(
         f"/projects/{project_id}/branches",
         json={
-            "branch": {"name": f"test-{uuid.uuid4().hex[:8]}", "init_source": "schema-only"},
+            "branch": {
+                "name": f"test-{uuid.uuid4().hex[:8]}",
+                "init_source": "schema-only",
+                "expires_at": expires_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
             "endpoints": [{"type": "read_write"}],
         },
     )
-    created.raise_for_status()
+    if created.is_error:
+        pytest.fail(f"Neon refused a test branch ({created.status_code}): {created.text}")
     body = created.json()
     try:
         yield body["connection_uris"][0]["connection_uri"]

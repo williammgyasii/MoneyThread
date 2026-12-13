@@ -1032,6 +1032,10 @@ def bar(month: str, total: str = "0.00", count: int = 0) -> dict:
     return {"month": month, "total": total, "count": count}
 
 
+def week_bar(start: str, end: str, total: str = "0.00", count: int = 0) -> dict:
+    return {"start": start, "end": end, "total": total, "count": count}
+
+
 async def test_when_a_category_is_summed_up_for_december_then_its_figures_bars_merchants_and_change_come_from_settled_rows(api):
     client, plaid = api
     await spent_in_november_and_december(client, plaid)
@@ -1046,6 +1050,13 @@ async def test_when_a_category_is_summed_up_for_december_then_its_figures_bars_m
         "average": "-12.00",
         "months": [bar("2026-07"), bar("2026-08"), bar("2026-09"), bar("2026-10"), bar("2026-11", "-8.00", 1), bar("2026-12", "-12.00", 1)],
         "merchants": [{"name": "t-lunch", "total": "-12.00", "count": 1}],
+        "weeks": [
+            week_bar("2026-12-01", "2026-12-06", "-12.00", 1),
+            week_bar("2026-12-07", "2026-12-13"),
+            week_bar("2026-12-14", "2026-12-20"),
+            week_bar("2026-12-21", "2026-12-27"),
+            week_bar("2026-12-28", "2026-12-31"),
+        ],
         "change": {"month": "2026-12", "amount": "-12.00", "previous_month": "2026-11", "previous_amount": "-8.00"},
     }
 

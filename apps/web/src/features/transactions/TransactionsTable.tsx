@@ -7,7 +7,7 @@ import {
   type SortingState,
   type Updater,
 } from '@tanstack/react-table'
-import { useMemo } from 'react'
+import { Fragment, useMemo } from 'react'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { CategoryBadge } from '@/components/CategoryBadge'
 import { Logo } from '@/components/Logo'
@@ -16,12 +16,13 @@ import type { FiledCategory } from '@/features/categories/schemas'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatDate } from '@/lib/dates'
 import { formatAmount, formatBalance } from '@/lib/money'
+import { weekLabel, type Week } from '@/lib/weeks'
 import { clashBadge, money, moneyIn, newBadge, pendingBadge } from '@/lib/ui'
 import { categoryColor, categoryName } from './category'
 import type { ColumnChoice } from './columnChoice'
 import { isNew } from './isNew'
 import { rowTime } from './rowTime'
-import type { Transaction, TransactionSort, TransactionsView } from './schemas'
+import type { Transaction, TransactionSort, TransactionsView, WeekTotal } from './schemas'
 import { RowMenu } from './RowMenu'
 import { transferLabel } from './transfer'
 import { accountLabel } from '@/lib/accounts'
@@ -177,6 +178,30 @@ function SortIcon({ sorted }: { sorted: false | 'asc' | 'desc' }) {
 
 type Order = Pick<TransactionsView, 'sort' | 'dir'>
 
+// A week of the tagged month; its money in and out once the API has added them up.
+export type WeekHeader = Week & { total?: WeekTotal }
+
+function WeekRow({ week, span }: { week: WeekHeader; span: number }) {
+  const { total } = week
+  return (
+    <TableRow data-week={week.start} className="border-line bg-raised/50 hover:bg-raised/50">
+      <TableCell colSpan={span} className="py-1.5">
+        <span className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-xs">
+          <span className="font-medium text-ink">{weekLabel(week)}</span>
+          {total && Number(total.money_in) !== 0 && <span className={moneyIn}>In {formatAmount(total.money_in, null)}</span>}
+          {total && Number(total.money_out) !== 0 && (
+            <span className={`${money} text-ink-muted`}>Out {formatAmount(total.money_out, null)}</span>
+          )}
+        </span>
+      </TableCell>
+    </TableRow>
+  )
+}
+
+function weekOf(weeks: WeekHeader[], date: string): WeekHeader | undefined {
+  return weeks.find((week) => week.start <= date && date <= week.end)
+}
+
 type Props = {
   transactions: Transaction[]
   label?: string
@@ -186,10 +211,12 @@ type Props = {
   onPick: OnPick
   onDelete: (transaction: Transaction, deleted: boolean) => void
   columns: ColumnChoice
+  // Given, each week's first row has a header line above it; only when the rows run by date.
+  weeks?: WeekHeader[]
 }
 
 /** The rows the server already sorted; a header click asks the server for the other order. */
-export function TransactionsTable({ transactions, label = 'Transactions', order, onOpen, onPick, onDelete, columns: shown }: Props) {
+export function TransactionsTable({ transactions, label = 'Transactions', order, onOpen, onPick, onDelete, columns: shown, weeks }: Props) {
   const columns = useMemo(() => columnsFor(onPick), [onPick])
   const sorting: SortingState = order ? [{ id: order.current.sort, desc: order.current.dir === 'desc' }] : []
 
@@ -245,21 +272,25 @@ export function TransactionsTable({ transactions, label = 'Transactions', order,
         ))}
       </TableHeader>
       <TableBody>
-        {table.getRowModel().rows.map((row) => (
-          <TableRow key={row.id} className="cursor-pointer border-line hover:bg-raised/60" onClick={() => onOpen(row.id)}>
-            <TableCell className="w-8 px-1 py-2.5">
-              <RowMenu transaction={row.original} onDelete={onDelete} />
-            </TableCell>
-            {row.getVisibleCells().map((cell) => (
-              <TableCell
-                key={cell.id}
-                className={`${LAYOUT[cell.column.id]} truncate py-2.5`}
-              >
-                <table.FlexRender cell={cell} />
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
+        {table.getRowModel().rows.map((row, index, all) => {
+          const week = weeks && weekOf(weeks, row.original.date)
+          const startsWeek = week !== undefined && (index === 0 || weekOf(weeks!, all[index - 1].original.date) !== week)
+          return (
+            <Fragment key={row.id}>
+              {startsWeek && <WeekRow week={week} span={table.getVisibleLeafColumns().length + 1} />}
+              <TableRow className="cursor-pointer border-line hover:bg-raised/60" onClick={() => onOpen(row.id)}>
+                <TableCell className="w-8 px-1 py-2.5">
+                  <RowMenu transaction={row.original} onDelete={onDelete} />
+                </TableCell>
+                {row.getVisibleCells().map((cell) => (
+                  <TableCell key={cell.id} className={`${LAYOUT[cell.column.id]} truncate py-2.5`}>
+                    <table.FlexRender cell={cell} />
+                  </TableCell>
+                ))}
+              </TableRow>
+            </Fragment>
+          )
+        })}
       </TableBody>
     </Table>
   )

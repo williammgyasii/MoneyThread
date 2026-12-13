@@ -1,9 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import datetime as dt
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
+from moneythread.platform.weeks import Week
 from moneythread.transactions.models import MerchantTotal, MonthTotal
 
 CategoryType = Literal["income", "expense", "transfer"]
@@ -102,3 +103,12 @@ class CategorySummary:
     months: list[MonthTotal]
     merchants: list[MerchantTotal]
     change: Change
+    # A bar per week, when exactly one month is asked about; none otherwise.
+    weeks: list["WeekBar"] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class WeekBar:
+    week: Week
+    total: Decimal
+    count: int

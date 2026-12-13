@@ -25,7 +25,9 @@
     "test:e2e:rules-sheet": "playwright test e2e/rules-sheet.e2e.ts",
     "test:e2e:rules-sheet:watch": "SLOW_MO=400 playwright test e2e/rules-sheet.e2e.ts --project=desktop --headed",
     "test:e2e:reconnect-bank": "playwright test e2e/reconnect-bank.e2e.ts --project=desktop",
-    "test:e2e:reconnect-bank:watch": "SLOW_MO=400 playwright test e2e/reconnect-bank.e2e.ts --project=desktop --headed"
+    "test:e2e:reconnect-bank:watch": "SLOW_MO=400 playwright test e2e/reconnect-bank.e2e.ts --project=desktop --headed",
+    "test:e2e:weekly-view": "playwright test e2e/weekly-view.e2e.ts",
+    "test:e2e:weekly-view:watch": "SLOW_MO=400 playwright test e2e/weekly-view.e2e.ts --project=desktop --headed"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

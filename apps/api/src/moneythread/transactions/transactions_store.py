@@ -10,6 +10,8 @@ from moneythread.transactions.models import (
     OWN_TRANSFERS,
     CategoryCount,
     CategoryTotal,
+    DayMoney,
+    DayTotal,
     Direction,
     FiledCategory,
     FilterAccount,
@@ -345,6 +347,8 @@ def _matching(user_id: UUID, query: TransactionQuery) -> list[ColumnElement[bool
     if query.pending is not None:
         conditions.append(transactions.c.pending.is_(query.pending))
     conditions.extend(_in_months(query.months))
+    if query.week is not None:
+        conditions.append(transactions.c.date.between(query.week.start, query.week.end))
     if query.hide_own_transfers:
         conditions.append(not_own_transfer())
     conditions.append(transactions.c.deleted_at.is_not(None) if query.deleted else not_deleted())
@@ -432,6 +436,37 @@ def category_by_month(connection: Connection, user_id: UUID, category_id: UUID, 
         .order_by(month)
     )
     return [MonthTotal(month=row[0], total=row[1], count=row[2]) for row in connection.execute(statement)]
+
+
+def category_by_day(connection: Connection, user_id: UUID, category_id: UUID, month: dt.date) -> list[DayTotal]:
+    """One category's settled rows per day of the month starting on `month`, oldest first; days with none left out."""
+    statement = (
+        _joined(select(transactions.c.date, func.sum(transactions.c.amount), func.count()))
+        .where(*_settled_in(user_id, category_id, (month,)))
+        .group_by(transactions.c.date)
+        .order_by(transactions.c.date)
+    )
+    return [DayTotal(day=row[0], total=row[1], count=row[2]) for row in connection.execute(statement)]
+
+
+def money_by_day(connection: Connection, user_id: UUID, query: TransactionQuery) -> list[DayMoney]:
+    """The rows `query`'s filters keep, per day, money in and money out apart; days with none left out."""
+    amount = transactions.c.amount
+    zero = literal_column("0")
+    statement = (
+        _joined(
+            select(
+                transactions.c.date,
+                func.coalesce(func.sum(amount).filter(amount > 0), zero),
+                func.coalesce(func.sum(amount).filter(amount < 0), zero),
+                func.count(),
+            )
+        )
+        .where(*_matching(user_id, query))
+        .group_by(transactions.c.date)
+        .order_by(transactions.c.date)
+    )
+    return [DayMoney(day=row[0], money_in=row[1], money_out=row[2], count=row[3]) for row in connection.execute(statement)]
 
 
 def top_merchants(connection: Connection, user_id: UUID, category_id: UUID, months: tuple[dt.date, ...], *, keep: int) -> list[MerchantTotal]:

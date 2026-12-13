@@ -6,18 +6,19 @@ import { RuleOffer } from '@/features/categories/RuleOffer'
 import { RulesPanel } from '@/features/categories/RulesPanel'
 import type { FiledCategory } from '@/features/categories/schemas'
 import { menuButton, muted, notice, pageTitle, panel, plainButton, quietButton } from '@/lib/ui'
-import { useGetTransactionsInfiniteQuery, usePickCategoryMutation, useSetDeletedMutation } from './api'
+import { weeksOf } from '@/lib/weeks'
+import { useGetTransactionsInfiniteQuery, useGetTransactionWeeksQuery, usePickCategoryMutation, useSetDeletedMutation } from './api'
 import { useColumnChoice } from './columnChoice'
 import { ColumnsMenu } from './ColumnsMenu'
 import { FilterBar } from './FilterBar'
 import { hasFilters, NO_FILTERS } from './filters'
 import { LoadMore } from './LoadMore'
 import { MoneyTabs } from './MoneyTabs'
-import type { Transaction } from './schemas'
+import type { Transaction, TransactionsView } from './schemas'
 import { SimilarRows } from './SimilarRows'
 import { TransactionSearch } from './TransactionSearch'
 import { TransactionSheet } from './TransactionSheet'
-import { TransactionsTable } from './TransactionsTable'
+import { TransactionsTable, type WeekHeader } from './TransactionsTable'
 import { useTransactionsView } from './useTransactionsView'
 
 const NO_ROWS: Transaction[] = []
@@ -35,6 +36,17 @@ function countLabel(shown: number, total: number) {
   return shown < total ? `${shown.toLocaleString()} of ${total.toLocaleString()} ${noun}` : `${total.toLocaleString()} ${noun}`
 }
 
+// Weeks split the rows only in one month and in date order; a search also finds rows by meaning, which no week adds up.
+function useWeekHeaders(view: TransactionsView): WeekHeader[] | undefined {
+  const { months } = view.filters
+  const shown = months.length === 1 && view.sort === 'date' && view.q === ''
+  const { data } = useGetTransactionWeeksQuery(view.filters, { skip: !shown })
+  return useMemo(
+    () => (shown ? weeksOf(months[0]).map((week) => ({ ...week, total: data?.weeks.find((total) => total.start === week.start) })) : undefined),
+    [shown, months, data],
+  )
+}
+
 export function TransactionsPage() {
   const { ledger } = useShell()
   const { view, changeView, openId, openTransaction, closeTransaction } = useTransactionsView()
@@ -45,6 +57,7 @@ export function TransactionsPage() {
   const transactions = useMemo(() => data?.pages.flatMap((page) => page.transactions) ?? NO_ROWS, [data])
   const total = data?.pages.at(-1)?.total ?? 0
   const filtered = hasFilters(view.filters)
+  const weeks = useWeekHeaders(view)
   const [columns, showColumn] = useColumnChoice()
   const [pickCategory] = usePickCategoryMutation()
   const [pickFailed, setPickFailed] = useState<string | null>(null)
@@ -153,6 +166,7 @@ export function TransactionsPage() {
               onPick={onPick}
               onDelete={onDelete}
               columns={columns}
+              weeks={weeks}
             />
             <LoadMore
               hasMore={hasNextPage && !stale}

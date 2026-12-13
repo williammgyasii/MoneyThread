@@ -1,3 +1,5 @@
+from dataclasses import replace
+import datetime as dt
 from typing import Literal
 from uuid import UUID
 
@@ -11,12 +13,14 @@ from moneythread.platform.database import Database
 from moneythread.platform.models import User
 from moneythread.platform.money_json import money
 from moneythread.platform.months import Months, first_days
+from moneythread.platform.weeks import Week, week_span
 from moneythread.transactions.cursor import decode_cursor, encode_cursor
 from moneythread.transactions.listing import (
     MAX_PAGE_SIZE,
     load_transaction_detail,
     load_transaction_facets,
     load_transactions_page,
+    load_week_totals,
 )
 from moneythread.transactions.models import (
     Direction,
@@ -28,6 +32,7 @@ from moneythread.transactions.models import (
     FiledCategory,
     TransactionView,
     TransferSide,
+    WeekTotal,
 )
 from moneythread.transactions.notes import save_deleted, save_note
 from moneythread.transactions.times import bank_time
@@ -46,6 +51,7 @@ def page_query(
     direction: Direction | None = None,
     pending: bool | None = None,
     month: Months = None,
+    week: dt.date | None = None,
     transfers: Literal["hide"] | None = None,
     stream: UUID | None = None,
     deleted: bool = False,
@@ -53,6 +59,7 @@ def page_query(
     """The Transactions page's sort, search and filters, as its address carries them."""
     try:
         after = decode_cursor(cursor) if cursor else None
+        months = first_days(month)
         return TransactionQuery(
             sort=sort,
             descending=dir == "desc",
@@ -63,7 +70,8 @@ def page_query(
             category_ids=tuple(category),
             direction=direction,
             pending=pending,
-            months=first_days(month),
+            months=months,
+            week=_week_in(week, months) if week else None,
             hide_own_transfers=transfers == "hide",
             stream_id=stream,
             deleted=deleted,
@@ -84,6 +92,37 @@ async def get_transactions(
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     return transactions_page_json(page)
+
+
+def _week_in(start: dt.date, months: tuple[dt.date, ...]) -> Week:
+    """A week is one of the one tagged month's; across two months its days would belong to neither."""
+    if len(months) != 1 or (start.year, start.month) != (months[0].year, months[0].month):
+        raise ValueError("a week needs exactly its own month tagged")
+    return week_span(start)
+
+
+@router.get("/transactions/weeks")
+async def get_transaction_weeks(
+    query: TransactionQuery = Depends(page_query),
+    user: User = Depends(get_current_user),
+    database: Database = Depends(get_database),
+) -> dict:
+    """The one tagged month's weeks, each with the money in and out of every row the filters keep. Search and a
+    picked week are left out: search also finds rows by meaning, which no total can count."""
+    if len(query.months) != 1:
+        raise HTTPException(422, "weeks need exactly one month")
+    filters = replace(query, search=None, week=None, after=None)
+    return {"weeks": [week_total_json(total) for total in await load_week_totals(database, user, filters, query.months[0])]}
+
+
+def week_total_json(total: WeekTotal) -> dict:
+    return {
+        "start": total.week.start.isoformat(),
+        "end": total.week.end.isoformat(),
+        "money_in": money(total.money_in),
+        "money_out": money(total.money_out),
+        "count": total.count,
+    }
 
 
 @router.get("/transactions/facets")

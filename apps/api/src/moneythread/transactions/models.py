@@ -4,6 +4,8 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
+from moneythread.platform.weeks import Week
+
 # Plaid categories for money that stays yours, only moved: counting it would count it twice
 # (the card's spending, then paying the card). Payment apps, wires and withdrawals leave you.
 OWN_TRANSFERS = frozenset(
@@ -151,6 +153,8 @@ class TransactionQuery:
     pending: bool | None = None
     # Months by their first day.
     months: tuple[dt.date, ...] = ()
+    # One week of the one tagged month.
+    week: Week | None = None
     hide_own_transfers: bool = False
     # Only the payments Plaid counted in this recurring stream.
     stream_id: UUID | None = None
@@ -199,6 +203,33 @@ class MonthTotal:
 
     month: dt.date
     total: Decimal
+    count: int
+
+
+@dataclass(frozen=True)
+class DayTotal:
+    """One category's settled rows on one day."""
+
+    day: dt.date
+    total: Decimal
+    count: int
+
+
+@dataclass(frozen=True)
+class DayMoney:
+    """The rows under the filters on one day: what came in and what went out, apart."""
+
+    day: dt.date
+    money_in: Decimal
+    money_out: Decimal
+    count: int
+
+
+@dataclass(frozen=True)
+class WeekTotal:
+    week: Week
+    money_in: Decimal
+    money_out: Decimal
     count: int
 
 

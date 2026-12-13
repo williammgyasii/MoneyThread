@@ -8,8 +8,9 @@ from moneythread.banks import sync_store
 from moneythread.categories import categories_store
 from moneythread.categories.refiling import refile
 from moneythread.transactions import transactions_store
-from moneythread.transactions.listing import load_by_ids, load_transaction_detail, load_transactions_page
-from moneythread.transactions.models import CategoryCount, Direction, MerchantTotal, MonthTotal, TransactionQuery, TransactionSort
+from moneythread.platform.weeks import week_span
+from moneythread.transactions.listing import load_by_ids, load_transaction_detail, load_transactions_page, load_week_totals
+from moneythread.transactions.models import CategoryCount, DayTotal, Direction, MerchantTotal, MonthTotal, TransactionQuery, TransactionSort
 from tests.builders import a_bank_link, a_transaction, an_account, changes, unique
 
 pytestmark = [pytest.mark.neon, pytest.mark.anyio]
@@ -647,3 +648,46 @@ async def test_when_rows_are_loaded_by_id_under_a_search_then_the_ones_the_lette
     rows = await load_by_ids(database, user, TransactionQuery(search="uber"), [every["Uber"], every["Uber Eats"], every["Netflix"], every["PAYROLL ACME"]])
 
     assert [row.merchant_name or row.name for row in rows] == ["Netflix", "PAYROLL ACME"]
+
+
+PAYWEEKS = [
+    ("UBER 063015", "Uber", "-5.40", date(2026, 11, 30)),
+    ("NETFLIX.COM", "Netflix", "-15.49", date(2026, 12, 2)),
+    ("PAYROLL ACME", None, "1240.00", date(2026, 12, 5)),
+    ("ZELLE TO KOFI", None, "-200.00", date(2026, 12, 8)),
+    ("PAYROLL ACME", None, "1240.00", date(2026, 12, 12)),
+]
+
+
+async def test_when_a_week_is_picked_then_only_its_rows_show(database, new_user):
+    user = await new_user()
+    await a_bank_with(database, user, *PAYWEEKS)
+
+    page = await page_of(database, user, TransactionQuery(months=(DEC,), week=week_span(date(2026, 12, 7))))
+
+    assert names(page) == {"ZELLE TO KOFI", "PAYROLL ACME"} and page.total == 2
+
+
+async def test_when_a_month_is_added_up_by_week_then_each_week_has_its_money_in_and_out_under_the_filters(database, new_user):
+    user, stranger = await new_user(), await new_user()
+    await a_bank_with(database, user, *PAYWEEKS)
+    await a_bank_with(database, stranger, ("PAYROLL OTHER", None, "999.00", date(2026, 12, 3)))
+
+    every = await load_week_totals(database, user, TransactionQuery(months=(DEC,)), DEC)
+    out_only = await load_week_totals(database, user, TransactionQuery(months=(DEC,), direction=Direction.OUT), DEC)
+
+    assert [(t.week.start.day, t.money_in, t.money_out, t.count) for t in every[:3]] == [
+        (1, Decimal("1240.00"), Decimal("-15.49"), 2),
+        (7, Decimal("1240.00"), Decimal("-200.00"), 2),
+        (14, Decimal("0.00"), Decimal("0.00"), 0),
+    ]
+    assert [(t.money_in, t.money_out) for t in out_only[:2]] == [(Decimal("0.00"), Decimal("-15.49")), (Decimal("0.00"), Decimal("-200.00"))]
+
+
+async def test_when_a_category_is_added_up_by_day_then_each_day_sums_its_settled_rows(database, new_user):
+    user = await new_user()
+    category_id = await eating_out(database, user)
+
+    by_day = await database.run(lambda connection: transactions_store.category_by_day(connection, user.id, category_id, DEC))
+
+    assert by_day == [DayTotal(date(2026, 12, 3), Decimal("-12.00"), 1), DayTotal(date(2026, 12, 4), Decimal("-30.00"), 1), DayTotal(date(2026, 12, 6), Decimal("-4.00"), 1)]

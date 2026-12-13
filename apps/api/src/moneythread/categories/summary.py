@@ -1,16 +1,18 @@
 """One category, opened: its figures, a bar per month, its biggest merchants, and how the latest month moved."""
 
 import datetime as dt
+from dataclasses import replace
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from moneythread.categories import categories_store
-from moneythread.categories.models import CategorySummary, Change
+from moneythread.categories.models import CategorySummary, Change, WeekBar
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
 from moneythread.platform.months import months_back
+from moneythread.platform.weeks import weeks_of
 from moneythread.transactions import transactions_store
-from moneythread.transactions.models import MerchantTotal, MonthTotal
+from moneythread.transactions.models import DayTotal, MerchantTotal, MonthTotal
 
 BARS = 6
 TOP_MERCHANTS = 5
@@ -46,6 +48,15 @@ def summarize(by_month: list[MonthTotal], merchants: list[MerchantTotal], months
     )
 
 
+def week_bars(month: dt.date, by_day: list[DayTotal]) -> list[WeekBar]:
+    """A bar per week of the month; a week with no rows is a bar of nothing rather than a gap."""
+    bars = []
+    for week in weeks_of(month):
+        days = [day for day in by_day if week.holds(day.day)]
+        bars.append(WeekBar(week=week, total=sum((day.total for day in days), ZERO), count=sum(day.count for day in days)))
+    return bars
+
+
 async def load_summary(database: Database, user: User, category_id: UUID, months: tuple[dt.date, ...], today: dt.date) -> CategorySummary | None:
     """None when the category isn't the reader's."""
 
@@ -54,6 +65,10 @@ async def load_summary(database: Database, user: User, category_id: UUID, months
             return None
         by_month = transactions_store.category_by_month(connection, user.id, category_id, months_to_read(months, today))
         merchants = transactions_store.top_merchants(connection, user.id, category_id, months, keep=TOP_MERCHANTS)
-        return summarize(by_month, merchants, months, today)
+        summary = summarize(by_month, merchants, months, today)
+        if len(months) != 1:
+            return summary
+        (month,) = months
+        return replace(summary, weeks=week_bars(month, transactions_store.category_by_day(connection, user.id, category_id, month)))
 
     return await database.run(read)

@@ -335,6 +335,7 @@ let calendar: unknown
 let history: unknown
 let me: { email: string; bank_links_locked: boolean }
 let calls: string[]
+let weekTotals: unknown
 let reconnected: boolean
 let downBank: string | null
 let bodies: Record<string, unknown>
@@ -472,6 +473,7 @@ function fakeApi(options: { failWith?: number } = {}) {
         return json({ ...row, ...picked })
       }
       if (pathname === '/api/transactions/facets') return json(facets)
+      if (pathname === '/api/transactions/weeks') return json(weekTotals)
       if (pathname === '/api/categories/totals') return json(totals)
       if (pathname.endsWith('/summary') && pathname.startsWith('/api/categories/')) return json(summary)
       if (pathname === '/api/budget') return budgetLoadFails ? json({ detail: 'boom' }, 500) : json({ ...budget, month: new URLSearchParams(search).get('month') })
@@ -572,6 +574,7 @@ beforeEach(() => {
   history = { range: '1M', points: [{ date: localDay(), net_worth: '0.00', estimated: false }], change: '0.00', change_percent: null }
   me = { email: 'williammgyasii@gmail.com', bank_links_locked: false }
   calls = []
+  weekTotals = { weeks: [] }
   reconnected = false
   downBank = null
   bodies = {}
@@ -2522,6 +2525,7 @@ const taxisSummary = {
   ),
   merchants: [{ name: 'Uber', total: '-5.40', count: 1 }],
   change: { month: thisMonth, amount: '-5.40', previous_month: lastMonth, previous_amount: '0.00' },
+  weeks: [] as { start: string; end: string; total: string; count: number }[],
 }
 
 async function openCategoryEditor() {
@@ -2629,6 +2633,23 @@ describe('What he spent, by category', () => {
     expect(within(within(sheet).getByRole('list', { name: 'Top merchants' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'Uber1$5.40',
     ])
+  })
+
+  it('WHEN one month is tagged and the API splits it into weeks THEN the sheet draws a bar per week', async () => {
+    summary = {
+      ...taxisSummary,
+      weeks: [
+        { start: '2026-12-01', end: '2026-12-06', total: '-16.00', count: 2 },
+        { start: '2026-12-07', end: '2026-12-13', total: '-30.00', count: 1 },
+      ],
+    }
+    fakeApi()
+    openAt('/categories')
+
+    const sheet = await openTaxis()
+
+    const byWeek = await within(sheet).findByRole('figure', { name: 'By week' })
+    expect(within(byWeek).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Dec 1–6: $16.00', 'Dec 7–13: $30.00'])
   })
 
   it('WHEN he clicks Go to transaction on a sheet row THEN Transactions opens with that row’s full details', async () => {
@@ -3252,5 +3273,82 @@ describe('Budget', () => {
     openAt('/budget')
 
     expect(await screen.findByText('The budget didn’t load. Try again in a moment.')).toBeInTheDocument()
+  })
+})
+
+describe('Week by week', () => {
+  beforeEach(() => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    // Payroll on Sunday Nov 29 and Uber on Monday Nov 30: two weeks of November.
+    weekTotals = {
+      weeks: [
+        { start: '2026-11-23', end: '2026-11-29', money_in: '2500.00', money_out: '0.00', count: 1 },
+        { start: '2026-11-30', end: '2026-11-30', money_in: '0.00', money_out: '-5.40', count: 1 },
+      ],
+    }
+  })
+
+  const weekTags = () => screen.findByRole('group', { name: 'Weeks' })
+
+  it('WHEN one month is tagged THEN its weeks are offered, Monday to Sunday', async () => {
+    fakeApi()
+    openAt('/transactions?month=2026-11')
+
+    expect(within(await weekTags()).getAllByRole('button').map((tag) => tag.textContent)).toEqual([
+      'Nov 1',
+      'Nov 2–8',
+      'Nov 9–15',
+      'Nov 16–22',
+      'Nov 23–29',
+      'Nov 30',
+    ])
+  })
+
+  it('WHEN he picks a week THEN only that week is asked for, and picking it again asks for the whole month', async () => {
+    fakeApi()
+    openAt('/transactions?month=2026-11')
+
+    await userEvent.click(within(await weekTags()).getByRole('button', { name: 'Nov 23–29' }))
+
+    await waitFor(() => expect(calls.some((call) => call.startsWith('GET /api/transactions?') && call.includes('week=2026-11-23'))).toBe(true))
+    expect(new URLSearchParams(window.location.search).get('week')).toBe('2026-11-23')
+    expect(screen.getByRole('button', { name: 'Nov 23–29' })).toHaveAttribute('aria-pressed', 'true')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Nov 23–29' }))
+
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('week')).toBeNull())
+  })
+
+  it('WHEN a second month is tagged THEN the weeks go, and the picked week with them', async () => {
+    fakeApi()
+    openAt('/transactions?month=2026-11&week=2026-11-23')
+
+    await userEvent.click(within(await screen.findByRole('group', { name: 'Months' })).getByRole('button', { name: 'Nov' }))
+
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Weeks' })).not.toBeInTheDocument())
+    expect(new URLSearchParams(window.location.search).get('week')).toBeNull()
+  })
+
+  it('WHEN one month is tagged and the rows run by date THEN each week has a header with its money in and out', async () => {
+    fakeApi()
+    openAt('/transactions?month=2026-11')
+
+    const table = await screen.findByRole('table', { name: 'Transactions' })
+    const headers = () => within(table).getAllByRole('row').filter((row) => row.hasAttribute('data-week'))
+    await waitFor(() => expect(headers().map((row) => row.textContent)).toEqual(['Nov 30Out -$5.40', 'Nov 23–29In +$2,500.00']))
+    expect(calls).toContain('GET /api/transactions/weeks?month=2026-11')
+  })
+
+  it.each([
+    ['sorted by amount', '/transactions?month=2026-11&sort=amount&dir=desc'],
+    ['searching', '/transactions?month=2026-11&q=uber'],
+    ['every month is shown', '/transactions'],
+  ])('WHEN %s THEN the rows have no week headers', async (_, address) => {
+    fakeApi()
+    openAt(address)
+
+    const table = await screen.findByRole('table', { name: 'Transactions' })
+    expect(within(table).getAllByRole('row').filter((row) => row.hasAttribute('data-week'))).toEqual([])
+    expect(calls.some((call) => call.startsWith('GET /api/transactions/weeks'))).toBe(false)
   })
 })

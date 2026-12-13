@@ -38,6 +38,8 @@ export const categorySummarySchema = z.object({
   months: z.array(z.object({ month: z.string(), total: z.string(), count: z.number() })),
   merchants: z.array(z.object({ name: z.string(), total: z.string(), count: z.number() })),
   change: z.object({ month: z.string(), amount: z.string(), previous_month: z.string(), previous_amount: z.string() }),
+  // A bar per week when exactly one month is asked about; empty otherwise.
+  weeks: z.array(z.object({ start: z.string(), end: z.string(), total: z.string(), count: z.number() })),
 })
 
 export const RULE_FIELDS = ['description', 'merchant'] as const

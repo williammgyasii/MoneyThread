@@ -2,6 +2,8 @@ import { lazy, Suspense } from 'react'
 import { Link } from 'react-router'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { localDay, monthTag } from '@/lib/dates'
+import { dollars } from '@/lib/chartStyle'
+import { weekLabel } from '@/lib/weeks'
 import { figure, money, muted, notice, panelTitle, quietButton, rows } from '@/lib/ui'
 import { rowsOf, shown } from './amounts'
 import { useGetCategorySummaryQuery } from './api'
@@ -62,12 +64,20 @@ function SheetBody({ id, category, months }: { id: string; category: FiledCatego
 
 type DashboardProps = { summary: CategorySummary; type: CategoryType; color: string; months: string[]; today: string }
 
+// A bar's height: spending as money out, the rest as its size; a refund can't push a bar below zero.
+function barAmount(type: CategoryType, total: string): number {
+  return Math.max(0, type === 'expense' ? -Number(total) : Math.abs(Number(total)))
+}
+
 function Dashboard({ summary, type, color, months, today }: DashboardProps) {
-  const bars = summary.months.map((bar) => ({
-    label: monthTag(bar.month, today),
-    amount: Math.max(0, type === 'expense' ? -Number(bar.total) : Math.abs(Number(bar.total))),
-    tagged: months.length === 0 || months.includes(bar.month),
-  }))
+  const byWeek = summary.weeks.length > 0
+  const bars = byWeek
+    ? summary.weeks.map((bar) => ({ label: weekLabel(bar), amount: barAmount(type, bar.total), tagged: true }))
+    : summary.months.map((bar) => ({
+        label: monthTag(bar.month, today),
+        amount: barAmount(type, bar.total),
+        tagged: months.length === 0 || months.includes(bar.month),
+      }))
   return (
     <>
       <ul aria-label="Figures" className="grid grid-cols-2 gap-3">
@@ -76,10 +86,18 @@ function Dashboard({ summary, type, color, months, today }: DashboardProps) {
         <Figure label="Average" value={shown(type, summary.average)} />
         <Figure label={`vs ${monthTag(summary.change.previous_month, today)}`} value={describeChange(summary.change, type, today)} />
       </ul>
-      <figure aria-label="By month">
+      <figure aria-label={byWeek ? 'By week' : 'By month'}>
         <Suspense fallback={<div className="h-[140px]" />}>
           <CategoryMonthsChart bars={bars} color={color} />
         </Suspense>
+        {/* The chart is a picture; this says the same to a screen reader. */}
+        <ul className="sr-only">
+          {bars.map((bar) => (
+            <li key={bar.label}>
+              {bar.label}: {dollars.format(bar.amount)}
+            </li>
+          ))}
+        </ul>
       </figure>
       <section aria-labelledby="category-merchants">
         <h3 id="category-merchants" className={panelTitle}>

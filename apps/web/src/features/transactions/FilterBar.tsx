@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { Logo } from '@/components/Logo'
 import { MonthTags } from '@/components/MonthTags'
+import { WeekTags } from '@/components/WeekTags'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -132,7 +133,10 @@ export function FilterBar({ filters, onChange }: Props) {
 
   return (
     <div className="mb-4 space-y-3">
-      <MonthTags selected={filters.months} onChange={(months) => onChange({ ...filters, months })} />
+      <MonthTags selected={filters.months} onChange={(months) => onChange({ ...filters, months, week: null })} />
+      {filters.months.length === 1 && (
+        <WeekTags month={filters.months[0]} selected={filters.week} onChange={(week) => onChange({ ...filters, week })} />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Menu label="Account" count={filters.accounts.length}>
           {facets?.accounts.map((account) => (

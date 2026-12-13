@@ -1,11 +1,12 @@
 import type { FiledCategory } from '@/features/categories/schemas'
 import { baseApi } from '@/lib/baseApi'
-import { filterEntries } from './filters'
+import { filterEntries, type TransactionFilters } from './filters'
 import {
   transactionSchema,
   transactionDetailSchema,
   transactionFacetsSchema,
   transactionsPageSchema,
+  transactionWeeksSchema,
   similarTransactionsSchema,
   type SimilarTransactions,
   type Transaction,
@@ -13,6 +14,7 @@ import {
   type TransactionFacets,
   type TransactionsPage,
   type TransactionsView,
+  type TransactionWeeks,
 } from './schemas'
 
 // `category` is his pick, shown at once; null hands the row back to his rules and Plaid.
@@ -69,6 +71,12 @@ export const transactionsApi = baseApi.injectEndpoints({
         return months.length > 0 ? `/transactions/facets?${params}` : '/transactions/facets'
       },
       responseSchema: transactionFacetsSchema,
+      providesTags: ['Transactions'],
+    }),
+    // The picked week stays out: every week of the month is added up, so each header has its own.
+    getTransactionWeeks: build.query<TransactionWeeks, TransactionFilters>({
+      query: (filters) => `/transactions/weeks?${new URLSearchParams(filterEntries({ ...filters, week: null }))}`,
+      responseSchema: transactionWeeksSchema,
       providesTags: ['Transactions'],
     }),
     getTransaction: build.query<TransactionDetail, string>({
@@ -164,6 +172,7 @@ export const {
   useGetTransactionsInfiniteQuery,
   useGetRecentTransactionsQuery,
   useGetTransactionFacetsQuery,
+  useGetTransactionWeeksQuery,
   useGetTransactionQuery,
   useGetSimilarTransactionsQuery,
 } = transactionsApi

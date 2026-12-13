@@ -224,6 +224,10 @@ def summary_json(summary: CategorySummary) -> dict:
         "average": money(summary.average),
         "months": [{"month": month_json(bar.month), "total": money(bar.total), "count": bar.count} for bar in summary.months],
         "merchants": [{"name": m.name, "total": money(m.total), "count": m.count} for m in summary.merchants],
+        "weeks": [
+            {"start": bar.week.start.isoformat(), "end": bar.week.end.isoformat(), "total": money(bar.total), "count": bar.count}
+            for bar in summary.weeks
+        ],
         "change": {
             "month": month_json(change.month),
             "amount": money(change.amount),

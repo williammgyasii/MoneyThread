@@ -91,4 +91,12 @@ export type TransactionsPage = z.infer<typeof transactionsPageSchema>
 export type SimilarTransactions = z.infer<typeof similarTransactionsSchema>
 export type TransactionSort = (typeof TRANSACTION_SORTS)[number]
 export type TransactionFacets = z.infer<typeof transactionFacetsSchema>
+
+// The one tagged month's weeks, each with the money in and out of every row under the filters, not only those loaded.
+export const transactionWeeksSchema = z.object({
+  weeks: z.array(z.object({ start: z.string(), end: z.string(), money_in: z.string(), money_out: z.string(), count: z.number().int() })),
+})
+
+export type TransactionWeeks = z.infer<typeof transactionWeeksSchema>
+export type WeekTotal = TransactionWeeks['weeks'][number]
 export type TransactionsView = { sort: TransactionSort; dir: 'asc' | 'desc'; q: string; filters: TransactionFilters }

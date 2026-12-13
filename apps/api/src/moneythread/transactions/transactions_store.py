@@ -1,7 +1,8 @@
 import datetime as dt
+from dataclasses import replace
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Connection, Date, Row, Select, Subquery, and_, bindparam, cast, func, literal_column, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, Connection, Date, Row, Select, Subquery, and_, bindparam, cast, func, literal_column, not_, or_, select, tuple_, update
 
 from moneythread.categories.models import Filing, RowToFile
 from moneythread.platform.tables import accounts, bank_links, categories, recurring_stream_transactions, transactions
@@ -53,6 +54,20 @@ def list_page(connection: Connection, user_id: UUID, query: TransactionQuery) ->
         next_cursor = TransactionCursor(query.sort, query.descending, last.sort_value, last.id)
     views = [_view({k: v for k, v in row._mapping.items() if k != "sort_value"}) for row in shown]
     return TransactionsPage(transactions=views, total=total, next_cursor=next_cursor)
+
+
+def list_by_ids(connection: Connection, user_id: UUID, query: TransactionQuery, ids: list[UUID]) -> list[TransactionView]:
+    """The user's rows among `ids` that are inside `query`'s filters but that its search's letters didn't find, in the
+    order of `ids`."""
+    if not ids:
+        return []
+    balances = _balances_after(user_id)
+    conditions = [*_matching(user_id, replace(query, search=None)), transactions.c.id.in_(ids)]
+    if query.search:
+        conditions.append(not_(func.coalesce(_letters_match(query.search), False)))
+    statement = _joined(select(*_view_columns(balances))).outerjoin(balances, balances.c.id == transactions.c.id).where(*conditions)
+    found = {view.id: view for view in (_view(dict(row._mapping)) for row in connection.execute(statement))}
+    return [found[row_id] for row_id in ids if row_id in found]
 
 
 def get_detail(connection: Connection, user_id: UUID, transaction_id: UUID) -> TransactionDetail | None:
@@ -318,13 +333,7 @@ def _joined(statement: Select) -> Select:
 def _matching(user_id: UUID, query: TransactionQuery) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = [bank_links.c.user_id == user_id]
     if query.search:
-        conditions.append(
-            or_(
-                transactions.c.name.icontains(query.search, autoescape=True),
-                transactions.c.merchant_name.icontains(query.search, autoescape=True),
-                transactions.c.note.icontains(query.search, autoescape=True),
-            )
-        )
+        conditions.append(_letters_match(query.search))
     if query.account_ids:
         conditions.append(transactions.c.account_id.in_(query.account_ids))
     if query.category_ids:
@@ -343,6 +352,16 @@ def _matching(user_id: UUID, query: TransactionQuery) -> list[ColumnElement[bool
         in_stream = select(recurring_stream_transactions.c.plaid_transaction_id).where(recurring_stream_transactions.c.stream_id == query.stream_id)
         conditions.append(transactions.c.plaid_transaction_id.in_(in_stream))
     return conditions
+
+
+def _letters_match(search: str) -> ColumnElement[bool]:
+    """The search box's own test: the words appear in the bank's name, the merchant or his note. Null, not false, for
+    a row whose merchant and note are both empty."""
+    return or_(
+        transactions.c.name.icontains(search, autoescape=True),
+        transactions.c.merchant_name.icontains(search, autoescape=True),
+        transactions.c.note.icontains(search, autoescape=True),
+    )
 
 
 def not_deleted() -> ColumnElement[bool]:

@@ -12,6 +12,7 @@ from moneythread.banks.ports import Cipher, Plaid
 from moneythread.banks.webhook_verification import WebhookRejected
 from moneythread.config import Settings
 from moneythread.deps import get_cipher, get_current_user, get_database, get_plaid, get_settings
+from moneythread.meaning.routes import keep_up
 from moneythread.platform.database import Database
 from moneythread.platform.logs import log
 from moneythread.platform.models import User
@@ -103,12 +104,14 @@ async def plaid_webhook(
             now=dt.datetime.now(dt.UTC),
         )
     except WebhookRejected as error:
-        log("plaid_webhook_rejected", reason=str(error))
+        log("plaid_webhook_rejected", level="warning", reason=str(error))
         raise HTTPException(401, "Not a webhook from Plaid") from error
     except PlaidError as error:
-        log("plaid_webhook_key_unavailable", plaid_error=error.code)
+        log("plaid_webhook_key_unavailable", level="error", plaid_error=error.code)
         raise HTTPException(503, "Plaid's signing key is unavailable") from error
     background.add_task(webhooks.act, plaid, cipher, database, webhook)
+    # The bank's owner isn't known until the sync has looked it up, so every reader's changed rows.
+    background.add_task(keep_up, request.scope.get("env"), None)
     return Response(status_code=200)
 
 

@@ -175,10 +175,13 @@ function SortIcon({ sorted }: { sorted: false | 'asc' | 'desc' }) {
   return <Icon aria-hidden className={`size-3.5 ${sorted ? 'text-ink' : 'text-ink-muted/60'}`} />
 }
 
+type Order = Pick<TransactionsView, 'sort' | 'dir'>
+
 type Props = {
   transactions: Transaction[]
-  view: TransactionsView
-  onSort: (order: Pick<TransactionsView, 'sort' | 'dir'>) => void
+  label?: string
+  // Left out, the rows keep the order they came in and the headers are plain labels.
+  order?: { current: Order; onSort: (order: Order) => void }
   onOpen: (id: string) => void
   onPick: OnPick
   onDelete: (transaction: Transaction, deleted: boolean) => void
@@ -186,13 +189,13 @@ type Props = {
 }
 
 /** The rows the server already sorted; a header click asks the server for the other order. */
-export function TransactionsTable({ transactions, view, onSort, onOpen, onPick, onDelete, columns: shown }: Props) {
+export function TransactionsTable({ transactions, label = 'Transactions', order, onOpen, onPick, onDelete, columns: shown }: Props) {
   const columns = useMemo(() => columnsFor(onPick), [onPick])
-  const sorting: SortingState = [{ id: view.sort, desc: view.dir === 'desc' }]
+  const sorting: SortingState = order ? [{ id: order.current.sort, desc: order.current.dir === 'desc' }] : []
 
   function changeSorting(updater: Updater<SortingState>) {
     const [first] = typeof updater === 'function' ? updater(sorting) : updater
-    if (first) onSort({ sort: first.id as TransactionSort, dir: first.desc ? 'desc' : 'asc' })
+    if (first) order?.onSort({ sort: first.id as TransactionSort, dir: first.desc ? 'desc' : 'asc' })
   }
 
   const table = useTable({
@@ -208,7 +211,7 @@ export function TransactionsTable({ transactions, view, onSort, onOpen, onPick, 
   })
 
   return (
-    <Table aria-label="Transactions" className="table-fixed">
+    <Table aria-label={label} className="table-fixed">
       <TableHeader>
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id} className="border-line hover:bg-transparent">
@@ -223,7 +226,7 @@ export function TransactionsTable({ transactions, view, onSort, onOpen, onPick, 
                   aria-sort={sorted ? (sorted === 'asc' ? 'ascending' : 'descending') : undefined}
                   className={`${LAYOUT[header.column.id]} text-xs font-medium text-ink-muted`}
                 >
-                  {header.column.getCanSort() ? (
+                  {order && header.column.getCanSort() ? (
                     <button
                       type="button"
                       onClick={header.column.getToggleSortingHandler()}

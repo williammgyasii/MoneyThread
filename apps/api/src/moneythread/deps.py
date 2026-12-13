@@ -2,7 +2,7 @@ from fastapi import Depends, HTTPException, Request
 
 from moneythread.banks.plaid_client import PlaidClient
 from moneythread.config import Settings, cipher_from_settings, http, plaid_from_settings, settings_from_env
-from moneythread.platform import users_store
+from moneythread.platform import logs, users_store
 from moneythread.platform.access_identity import AccessDenied, AccessVerifier
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
@@ -63,8 +63,11 @@ async def get_email(
         raise HTTPException(401, "Sign in through Cloudflare Access") from error
 
 
-async def get_current_user(email: str = Depends(get_email), database: Database = Depends(get_database)) -> User:
+async def get_current_user(request: Request, email: str = Depends(get_email), database: Database = Depends(get_database)) -> User:
     normalized = email.lower()
     if normalized not in _users:
         _users[normalized] = await database.run(lambda connection: users_store.get_or_create(connection, normalized))
+    # For what runs after the answer, outside any route (meaning.routes.catch_up_after_writes).
+    request.state.user = _users[normalized]
+    logs.bind(user_id=str(_users[normalized].id))
     return _users[normalized]

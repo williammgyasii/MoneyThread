@@ -217,6 +217,18 @@ transactions = Table(
     Index(None, "category_id"),
 )
 
+# Which text each row was embedded with, per Vectorize index. No foreign keys: a removed row's entry stays until its
+# vector is dropped from the index (meaning.catching_up).
+transaction_embeddings = Table(
+    "transaction_embeddings",
+    metadata,
+    Column("transaction_id", UUID(as_uuid=True), primary_key=True),
+    Column("index_name", Text, primary_key=True),
+    Column("user_id", UUID(as_uuid=True), nullable=False),
+    Column("text_md5", Text, nullable=False),
+    _timestamp("embedded_at"),
+)
+
 # The reader's categories, each under a type (income, expense or transfer); `position` orders them within it.
 categories = Table(
     "categories",

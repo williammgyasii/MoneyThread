@@ -56,12 +56,12 @@ async def act(plaid: Plaid, cipher: Cipher, database: Database, webhook: Webhook
     item_id = webhook.item_id
     link = await database.run(lambda connection: bank_links_store.by_item_id(connection, item_id))
     if link is None:
-        log("plaid_webhook_unknown_item", webhook_code=webhook.code)
+        log("plaid_webhook_unknown_item", level="warning", webhook_code=webhook.code)
         return WebhookOutcome.UNKNOWN_ITEM
     report = await sync_bank_links(plaid, cipher, database, [link], live_balances=False)
     if report.failed:
         _, code = report.failed[0]
-        log("plaid_webhook_sync_failed", bank_link_id=str(link.id), plaid_error=code)
+        log("plaid_webhook_sync_failed", level="error", bank_link_id=str(link.id), plaid_error=code)
         return WebhookOutcome.FAILED
     log("plaid_webhook_synced", bank_link_id=str(link.id), upserted=report.total.upserted, removed=report.total.removed)
     return WebhookOutcome.SYNCED

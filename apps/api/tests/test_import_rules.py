@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).parents[1] / "src" / "moneythread"
-AREAS = ["accounts", "banks", "budgets", "categories", "health", "home", "planning", "transactions"]
+AREAS = ["accounts", "banks", "budgets", "categories", "health", "home", "meaning", "planning", "transactions"]
 
 # Each place one area reads or writes another's tables, and why. Adding a line is a design decision.
 CROSS_AREA_STORES = {

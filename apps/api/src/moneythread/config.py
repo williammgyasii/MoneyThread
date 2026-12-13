@@ -21,6 +21,11 @@ class Settings:
     bank_links_locked: bool = False
     # Where Plaid posts webhooks for banks linked from here; none on a laptop without a tunnel.
     plaid_webhook_url: str | None = None
+    # Search by meaning: embeds rows into this Vectorize index and adds the Similar group to a search.
+    ai_search_enabled: bool = False
+    vectorize_index: str | None = None
+    # The AI Gateway in front of both models (infra/ai_gateway.tf); none calls Workers AI directly.
+    ai_gateway: str | None = None
 
 
 def _read(env, name: str) -> str | None:
@@ -41,6 +46,9 @@ def settings_from_env(env) -> Settings:
         dev_user_email=_read(env, "DEV_USER_EMAIL"),
         bank_links_locked=_read(env, "LOCK_BANK_LINKS") == "1",
         plaid_webhook_url=_read(env, "PLAID_WEBHOOK_URL"),
+        ai_search_enabled=_read(env, "AI_SEARCH_ENABLED") == "1",
+        vectorize_index=_read(env, "VECTORIZE_INDEX"),
+        ai_gateway=_read(env, "AI_GATEWAY"),
     )
 
 

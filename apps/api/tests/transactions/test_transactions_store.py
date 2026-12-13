@@ -8,7 +8,7 @@ from moneythread.banks import sync_store
 from moneythread.categories import categories_store
 from moneythread.categories.refiling import refile
 from moneythread.transactions import transactions_store
-from moneythread.transactions.listing import load_transaction_detail, load_transactions_page
+from moneythread.transactions.listing import load_by_ids, load_transaction_detail, load_transactions_page
 from moneythread.transactions.models import CategoryCount, Direction, MerchantTotal, MonthTotal, TransactionQuery, TransactionSort
 from tests.builders import a_bank_link, a_transaction, an_account, changes, unique
 
@@ -622,3 +622,28 @@ async def test_when_the_other_side_is_too_far_or_different_or_unrelated_then_not
     page = await load_transactions_page(database, user, TransactionQuery())
 
     assert set(counterparts(page).values()) == {None}
+
+
+async def test_when_rows_are_loaded_by_id_then_only_his_kept_ones_inside_the_filters_come_back_in_the_order_asked(database, new_user):
+    user, stranger = await new_user(), await new_user()
+    await a_bank_with(database, user, *SHOP)
+    await a_bank_with(database, stranger, ("LYFT RIDE", "Lyft", "-9.00", date(2026, 12, 2)))
+    every = {t.merchant_name or t.name: t.id for t in (await page_of(database, user, TransactionQuery(page_size=50))).transactions}
+    theirs = (await page_of(database, stranger, TransactionQuery(page_size=50))).transactions[0].id
+    await database.run(lambda connection: transactions_store.save_deleted(connection, user.id, every["Uber Eats"], True))
+    asked = [every["Netflix"], theirs, every["Uber Eats"], every["Whole Foods"], every["Uber"]]
+
+    december = TransactionQuery(months=(date(2026, 12, 1),))
+    rows = await database.run(lambda connection: transactions_store.list_by_ids(connection, user.id, december, asked))
+
+    assert [row.merchant_name for row in rows] == ["Netflix", "Whole Foods"]
+
+
+async def test_when_rows_are_loaded_by_id_under_a_search_then_the_ones_the_letters_found_are_left_out(database, new_user):
+    user = await new_user()
+    await a_bank_with(database, user, *SHOP)
+    every = {t.merchant_name or t.name: t.id for t in (await page_of(database, user, TransactionQuery(page_size=50))).transactions}
+
+    rows = await load_by_ids(database, user, TransactionQuery(search="uber"), [every["Uber"], every["Uber Eats"], every["Netflix"], every["PAYROLL ACME"]])
+
+    assert [row.merchant_name or row.name for row in rows] == ["Netflix", "PAYROLL ACME"]

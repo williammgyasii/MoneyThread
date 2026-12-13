@@ -314,6 +314,9 @@ let transactionsAnswer: unknown
 // Set to hold /api/transactions answers back until the test lets them go.
 let transactionsGate: Promise<void> | null
 let pickFails: boolean
+// null answers /api/transactions/similar with a 500.
+let similarAnswer: { rows: Transaction[] } | null
+let similarGate: Promise<void> | null
 let categoryState: Categories
 type Rule = { id: string; field: 'description' | 'merchant'; match: 'contains' | 'is'; value: string; category_id: string; clashes_with: string[] }
 let rules: Rule[]
@@ -481,6 +484,10 @@ function fakeApi(options: { failWith?: number } = {}) {
         const edited = editCategories(request.method, pathname, text ? JSON.parse(text) : {})
         if (edited) return edited
       }
+      if (pathname === '/api/transactions/similar') {
+        if (similarGate) await similarGate
+        return similarAnswer ? json(similarAnswer) : json({ detail: 'boom' }, 500)
+      }
       if (pathname.startsWith('/api/transactions/')) {
         const detail = details.find((d) => pathname === `/api/transactions/${d.id}`)
         return detail ? json(detail) : json({ detail: 'no such transaction' }, 404)
@@ -530,6 +537,8 @@ beforeEach(() => {
   transactionsAnswer = null
   transactionsGate = null
   pickFails = false
+  similarAnswer = { rows: [] }
+  similarGate = null
   categoryState = structuredClone(categoryList)
   rules = []
   liabilities = { liabilities: [] }
@@ -1741,6 +1750,78 @@ describe('Transactions page', () => {
     openAt('/transactions?q=zzz')
 
     expect(await screen.findByText('No transactions match “zzz”.')).toBeInTheDocument()
+  })
+
+  describe('Similar, under the letter matches', () => {
+    const similarRows = () => {
+      const [, ...rows] = within(screen.getByRole('table', { name: 'Similar' })).getAllByRole('row')
+      return rows
+    }
+
+    it('WHEN you search "rides" THEN it asks for similar rows with the same view and shows them under a Similar heading', async () => {
+      similarAnswer = { rows: [uber] }
+      fakeApi()
+      openAt('/transactions?q=rides&account=a-1')
+
+      expect(await screen.findByRole('heading', { name: 'Similar' })).toBeInTheDocument()
+      expect(calls).toContain('GET /api/transactions/similar?sort=date&dir=desc&q=rides&account=a-1')
+      expect(similarRows()).toHaveLength(1)
+      expect(within(similarRows()[0]).getByText('Uber')).toBeInTheDocument()
+    })
+
+    it('WHEN there is no search, or it is under 3 letters THEN Similar is not asked for', async () => {
+      fakeApi()
+      openAt('/transactions?q=ub')
+      await screen.findByRole('table', { name: 'Transactions' })
+
+      expect(calls.filter((c) => c.includes('/similar'))).toEqual([])
+      expect(screen.queryByRole('heading', { name: 'Similar' })).not.toBeInTheDocument()
+    })
+
+    it('WHEN Similar is still looking THEN it says so under the table', async () => {
+      let letGo = () => {}
+      similarGate = new Promise((resolve) => (letGo = resolve))
+      similarAnswer = { rows: [uber] }
+      fakeApi()
+      openAt('/transactions?q=rides')
+
+      expect(await screen.findByText('Looking for similar…')).toBeInTheDocument()
+      letGo()
+      expect(await screen.findByRole('heading', { name: 'Similar' })).toBeInTheDocument()
+      expect(screen.queryByText('Looking for similar…')).not.toBeInTheDocument()
+    })
+
+    it('WHEN Similar finds nothing THEN there is no Similar heading', async () => {
+      fakeApi()
+      openAt('/transactions?q=uber')
+      await waitFor(() => expect(calls.some((c) => c.includes('/similar'))).toBe(true))
+
+      await waitFor(() => expect(screen.queryByText('Looking for similar…')).not.toBeInTheDocument())
+      expect(screen.queryByRole('heading', { name: 'Similar' })).not.toBeInTheDocument()
+    })
+
+    it('WHEN Similar fails THEN the letter matches still show and nothing is said about Similar', async () => {
+      similarAnswer = null
+      fakeApi()
+      openAt('/transactions?q=uber')
+      await waitFor(() => expect(calls.some((c) => c.includes('/similar'))).toBe(true))
+
+      await waitFor(() => expect(screen.queryByText('Looking for similar…')).not.toBeInTheDocument())
+      expect(screen.getByRole('table', { name: 'Transactions' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Similar' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('WHEN you click a similar row THEN its sheet opens', async () => {
+      similarAnswer = { rows: [uber] }
+      fakeApi()
+      openAt('/transactions?q=rides')
+      await screen.findByRole('heading', { name: 'Similar' })
+
+      await userEvent.click(similarRows()[0])
+
+      expect(await screen.findByRole('dialog', { name: 'Uber' })).toBeInTheDocument()
+    })
   })
 
   it('WHEN you open an address with a sort and a search THEN the page asks for that view and shows it', async () => {

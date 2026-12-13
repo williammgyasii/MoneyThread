@@ -14,6 +14,7 @@ import { hasFilters, NO_FILTERS } from './filters'
 import { LoadMore } from './LoadMore'
 import { MoneyTabs } from './MoneyTabs'
 import type { Transaction } from './schemas'
+import { SimilarRows } from './SimilarRows'
 import { TransactionSearch } from './TransactionSearch'
 import { TransactionSheet } from './TransactionSheet'
 import { TransactionsTable } from './TransactionsTable'
@@ -147,8 +148,7 @@ export function TransactionsPage() {
           <>
             <TransactionsTable
               transactions={transactions}
-              view={view}
-              onSort={(order) => changeView(order)}
+              order={{ current: view, onSort: (order) => changeView(order) }}
               onOpen={openTransaction}
               onPick={onPick}
               onDelete={onDelete}
@@ -163,6 +163,7 @@ export function TransactionsPage() {
           </>
         )}
       </section>
+      <SimilarRows view={view} onOpen={openTransaction} onPick={onPick} onDelete={onDelete} columns={columns} />
       <TransactionSheet
         openId={openId}
         row={transactions.find((t) => t.id === openId)}

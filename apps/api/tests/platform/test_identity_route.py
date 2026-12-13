@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import uuid
 
 from fastapi import Depends
@@ -84,12 +85,14 @@ async def test_when_the_same_person_asks_twice_then_their_user_is_looked_up_once
             return looked_up
 
     database = CountingDatabase()
+    request = SimpleNamespace(state=SimpleNamespace())
 
-    first = await get_current_user(email=looked_up.email, database=database)  # type: ignore[arg-type]
-    second = await get_current_user(email=looked_up.email.upper(), database=database)  # type: ignore[arg-type]
+    first = await get_current_user(request, email=looked_up.email, database=database)  # type: ignore[arg-type]
+    second = await get_current_user(request, email=looked_up.email.upper(), database=database)  # type: ignore[arg-type]
 
     assert first == second == looked_up
     assert CountingDatabase.runs == 1
+    assert request.state.user == looked_up
 
 
 def test_when_the_dev_email_is_set_on_the_live_site_then_it_is_ignored():

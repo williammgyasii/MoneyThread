@@ -12,6 +12,7 @@ from moneythread.transactions.models import (
     TransactionFacets,
     TransactionQuery,
     TransactionsPage,
+    TransactionView,
     TransferSide,
 )
 from moneythread.transactions.transfers import TRANSFER_WINDOW_DAYS, pair_own_transfers
@@ -29,6 +30,17 @@ async def load_transactions_page(database: Database, user: User, query: Transact
         pairs = _transfer_pairs(connection, user)
         shown = [replace(transaction, counterpart=pairs.get(transaction.id)) for transaction in page.transactions]
         return replace(page, transactions=shown)
+
+    return await database.run(read)
+
+
+async def load_by_ids(database: Database, user: User, query: TransactionQuery, ids: list[UUID]) -> list[TransactionView]:
+    """The reader's rows among `ids`, inside the page's filters, minus what its search's letters found, in `ids`' order."""
+
+    def read(connection: Connection) -> list[TransactionView]:
+        rows = transactions_store.list_by_ids(connection, user.id, query, ids)
+        pairs = _transfer_pairs(connection, user) if rows else {}
+        return [replace(row, counterpart=pairs.get(row.id)) for row in rows]
 
     return await database.run(read)
 

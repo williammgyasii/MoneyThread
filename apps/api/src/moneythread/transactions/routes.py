@@ -35,8 +35,7 @@ from moneythread.transactions.times import bank_time
 router = APIRouter(prefix="/api")
 
 
-@router.get("/transactions")
-async def get_transactions(
+def page_query(
     sort: TransactionSort = TransactionSort.DATE,
     dir: Literal["asc", "desc"] = "desc",
     q: str | None = Query(None, max_length=200),
@@ -50,13 +49,11 @@ async def get_transactions(
     transfers: Literal["hide"] | None = None,
     stream: UUID | None = None,
     deleted: bool = False,
-    user: User = Depends(get_current_user),
-    database: Database = Depends(get_database),
-) -> dict:
-    """One page of the reader's transactions; `next_cursor` asks for the one after it, under the same sort and filters."""
+) -> TransactionQuery:
+    """The Transactions page's sort, search and filters, as its address carries them."""
     try:
         after = decode_cursor(cursor) if cursor else None
-        query = TransactionQuery(
+        return TransactionQuery(
             sort=sort,
             descending=dir == "desc",
             search=q or None,
@@ -71,6 +68,18 @@ async def get_transactions(
             stream_id=stream,
             deleted=deleted,
         )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@router.get("/transactions")
+async def get_transactions(
+    query: TransactionQuery = Depends(page_query),
+    user: User = Depends(get_current_user),
+    database: Database = Depends(get_database),
+) -> dict:
+    """One page of the reader's transactions; `next_cursor` asks for the one after it, under the same sort and filters."""
+    try:
         page = await load_transactions_page(database, user, query)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error

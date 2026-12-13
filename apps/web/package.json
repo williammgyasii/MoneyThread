@@ -19,7 +19,9 @@
     "test:e2e:own-categories": "playwright test e2e/own-categories.e2e.ts",
     "test:e2e:own-categories:watch": "SLOW_MO=400 playwright test e2e/own-categories.e2e.ts --project=desktop --headed",
     "test:e2e:budgets": "playwright test e2e/budgets.e2e.ts",
-    "test:e2e:budgets:watch": "SLOW_MO=400 playwright test e2e/budgets.e2e.ts --project=desktop --headed"
+    "test:e2e:budgets:watch": "SLOW_MO=400 playwright test e2e/budgets.e2e.ts --project=desktop --headed",
+    "test:e2e:find-by-meaning": "playwright test e2e/find-by-meaning.e2e.ts --project=desktop",
+    "test:e2e:find-by-meaning:watch": "SLOW_MO=400 playwright test e2e/find-by-meaning.e2e.ts --project=desktop --headed"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

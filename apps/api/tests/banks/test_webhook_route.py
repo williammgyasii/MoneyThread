@@ -105,3 +105,22 @@ async def test_when_the_item_is_not_one_we_hold_then_it_still_answers_200(databa
 
     assert post(api(plaid, database=database), body, signer.sign(body, issued_at=now())) == 200
     assert plaid.sync_cursors == []
+
+
+async def test_when_a_webhook_is_accepted_then_every_readers_rows_are_caught_up_after_it(monkeypatch):
+    from moneythread.banks import routes as banks_routes
+
+    kept_up = []
+
+    async def keep_up(env, user_id):
+        kept_up.append(user_id)
+
+    monkeypatch.setattr(banks_routes, "keep_up", keep_up)
+    signer = a_signer()
+    body = webhook_body("ITEM", "WEBHOOK_UPDATE_ACKNOWLEDGED", item_id="item-chase")
+    client = api(FakePlaid(webhook_keys={signer.kid: signer.jwk()}))
+
+    assert post(client, body, None) == 401
+    assert kept_up == []
+    assert post(client, body, signer.sign(body, issued_at=now())) == 200
+    assert kept_up == [None]

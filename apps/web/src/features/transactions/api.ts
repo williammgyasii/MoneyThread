@@ -6,6 +6,8 @@ import {
   transactionDetailSchema,
   transactionFacetsSchema,
   transactionsPageSchema,
+  similarTransactionsSchema,
+  type SimilarTransactions,
   type Transaction,
   type TransactionDetail,
   type TransactionFacets,
@@ -18,6 +20,20 @@ export type CategoryPick = { id: string; category: FiledCategory | null }
 
 const PAGE_SIZE = 50
 const RECENT = 5
+// The server answers nothing for shorter searches too; asking would only cost a round trip.
+const SHORTEST_SIMILAR_SEARCH = 3
+
+export function asksForSimilar(q: string): boolean {
+  return q.trim().length >= SHORTEST_SIMILAR_SEARCH
+}
+
+// Built by hand: a filter can repeat (account=a-1&account=a-2), which a params object can't say.
+function viewParams({ sort, dir, q, filters }: TransactionsView): URLSearchParams {
+  const params = new URLSearchParams({ sort, dir })
+  if (q) params.set('q', q)
+  for (const [key, value] of filterEntries(filters)) params.append(key, value)
+  return params
+}
 
 export const transactionsApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
@@ -27,16 +43,18 @@ export const transactionsApi = baseApi.injectEndpoints({
         initialPageParam: null,
         getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
       },
-      query: ({ queryArg: { sort, dir, q, filters }, pageParam }) => {
-        // Built by hand: a filter can repeat (account=a-1&account=a-2), which a params object can't say.
-        const params = new URLSearchParams({ sort, dir })
-        if (q) params.set('q', q)
-        for (const [key, value] of filterEntries(filters)) params.append(key, value)
+      query: ({ queryArg, pageParam }) => {
+        const params = viewParams(queryArg)
         params.set('page_size', String(PAGE_SIZE))
         if (pageParam) params.set('cursor', pageParam)
         return `/transactions?${params}`
       },
       responseSchema: transactionsPageSchema,
+      providesTags: ['Transactions'],
+    }),
+    getSimilarTransactions: build.query<SimilarTransactions, TransactionsView>({
+      query: (view) => `/transactions/similar?${viewParams(view)}`,
+      responseSchema: similarTransactionsSchema,
       providesTags: ['Transactions'],
     }),
     getRecentTransactions: build.query<TransactionsPage, void>({
@@ -147,4 +165,10 @@ export const {
   useGetRecentTransactionsQuery,
   useGetTransactionFacetsQuery,
   useGetTransactionQuery,
+  useGetSimilarTransactionsQuery,
 } = transactionsApi
+
+/** Rows that mean what the search means, for the same filters as the table; only once a search is long enough. */
+export function useSimilarTransactions(view: TransactionsView) {
+  return useGetSimilarTransactionsQuery(view, { skip: !asksForSimilar(view.q) })
+}

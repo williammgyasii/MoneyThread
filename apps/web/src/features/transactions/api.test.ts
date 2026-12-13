@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeStore } from '@/app/store/store'
-import { transactionsApi } from './api'
+import { asksForSimilar, transactionsApi } from './api'
+import { NO_FILTERS } from './filters'
+import type { TransactionsView } from './schemas'
 
 const uber = {
   id: 't-1',
@@ -92,5 +94,50 @@ describe('transaction pages are checked before the page sees them', () => {
     answer(withoutCursor)
 
     expect((await loadRecent()).isError).toBe(true)
+  })
+})
+
+describe('similar rows are asked for with the table’s search and filters', () => {
+  const rides: TransactionsView = { sort: 'date', dir: 'desc', q: 'rides', filters: { ...NO_FILTERS, accounts: ['a-1'] } }
+
+  async function loadSimilar(view: TransactionsView) {
+    return makeStore().dispatch(transactionsApi.endpoints.getSimilarTransactions.initiate(view))
+  }
+
+  it('WHEN Similar loads THEN it asks /transactions/similar with the search and the same filters', async () => {
+    answer({ rows: [uber] })
+
+    await loadSimilar(rides)
+
+    const asked = new URL((vi.mocked(fetch).mock.calls[0][0] as Request).url)
+    expect(asked.pathname).toBe('/api/transactions/similar')
+    expect(asked.searchParams.get('q')).toBe('rides')
+    expect(asked.searchParams.getAll('account')).toEqual(['a-1'])
+  })
+
+  it('WHEN the answer has the agreed shape THEN its rows come back in the order given', async () => {
+    const lyft = { ...uber, id: 't-2', merchant_name: 'Lyft' }
+    answer({ rows: [lyft, uber] })
+
+    const result = await loadSimilar(rides)
+
+    expect(result.data?.rows.map((row) => row.id)).toEqual(['t-2', 't-1'])
+  })
+
+  it('WHEN a row is missing a field the table reads THEN the load fails', async () => {
+    const { account: _dropped, ...withoutAccount } = uber
+    answer({ rows: [withoutAccount] })
+
+    expect((await loadSimilar(rides)).isError).toBe(true)
+  })
+
+  it.each([
+    ['', false],
+    ['ub', false],
+    ['  ub  ', false],
+    ['ube', true],
+    ['rides', true],
+  ])('WHEN the search is %j THEN asking for similar is %s', (q, asks) => {
+    expect(asksForSimilar(q)).toBe(asks)
   })
 })

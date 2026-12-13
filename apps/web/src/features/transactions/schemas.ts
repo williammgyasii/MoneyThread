@@ -74,6 +74,9 @@ export const transactionsPageSchema = z.object({
   next_cursor: z.string().nullable(),
 })
 
+// Rows close in meaning to the search that its letters missed, best first.
+export const similarTransactionsSchema = z.object({ rows: z.array(transactionSchema) })
+
 // What the filters can pick from: every account, and each of his categories a row is in, most used first.
 export const transactionFacetsSchema = z.object({
   accounts: z.array(z.object({ id: z.string(), name: z.string(), mask: z.string().nullable(), bank: bankSchema })),
@@ -85,6 +88,7 @@ export const TRANSACTION_SORTS = ['date', 'amount', 'name'] as const
 export type Transaction = z.infer<typeof transactionSchema>
 export type TransactionDetail = z.infer<typeof transactionDetailSchema>
 export type TransactionsPage = z.infer<typeof transactionsPageSchema>
+export type SimilarTransactions = z.infer<typeof similarTransactionsSchema>
 export type TransactionSort = (typeof TRANSACTION_SORTS)[number]
 export type TransactionFacets = z.infer<typeof transactionFacetsSchema>
 export type TransactionsView = { sort: TransactionSort; dir: 'asc' | 'desc'; q: string; filters: TransactionFilters }

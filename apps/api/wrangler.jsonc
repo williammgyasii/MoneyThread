@@ -18,6 +18,8 @@
   },
 
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "91c2b11dc21e4e96bc6e68963e4ab407" }],
+  "ai": { "binding": "AI" },
+  "vectorize": [{ "binding": "VECTORIZE", "index_name": "moneythread-transactions" }],
 
   // Secrets (PLAID_CLIENT_ID, PLAID_SECRET, TOKEN_ENCRYPTION_KEY) are set by the release
   // workflow, with Plaid's production secret; locally they come from apps/api/.env (sandbox).
@@ -28,7 +30,10 @@
     // Banks linked here tell Plaid to post webhooks to this Worker (Access lets this one path through).
     "PLAID_WEBHOOK_URL": "https://app.moneythread.org/api/plaid/webhook",
     "ACCESS_TEAM_DOMAIN": "sparkling-lab-3436.cloudflareaccess.com",
-    "ACCESS_AUD": "006efd2dc922454b4b228777e5bb154b907c37ad585efb82f9e1ae24fc25c2fd"
+    "ACCESS_AUD": "006efd2dc922454b4b228777e5bb154b907c37ad585efb82f9e1ae24fc25c2fd",
+    "AI_SEARCH_ENABLED": "1",
+    "VECTORIZE_INDEX": "moneythread-transactions",
+    "AI_GATEWAY": "moneythread"
   },
 
   // Syncs every linked bank once a day at 11:00 UTC (src/entry.py, scheduled): 6 am in New York, 7 am in summer.

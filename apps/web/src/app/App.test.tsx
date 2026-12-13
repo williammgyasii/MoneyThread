@@ -2292,7 +2292,8 @@ describe('Picking a category in the table', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Let my rules decide' }))
 
     await waitFor(() => expect(bodies['PATCH /api/transactions/t-1']).toEqual({ category_id: null }))
-    expect(await categoryButton('Uber')).toHaveTextContent('Taxis and ride shares')
+    // Only the server knows which category his rules give it, so the row changes once the answer is back.
+    await waitFor(async () => expect(await categoryButton('Uber')).toHaveTextContent('Taxis and ride shares'))
   })
 })
 

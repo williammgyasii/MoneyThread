@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { usePlaidLink } from 'react-plaid-link'
 import { notice, plainButton } from '@/lib/ui'
 import { useCreateReconnectTokenMutation } from './api'
 import { OAUTH_RETURN_PATH } from './LinkBankButton'
 import type { BankLink } from './schemas'
+import { useOpenLinkOnce } from './useOpenLinkOnce'
 
 // Its own key, so an OAuth bank sending him back reopens Link to reconnect, never to link a second copy.
 const RECONNECT_TOKEN_KEY = 'moneythread.reconnectToken'
@@ -45,9 +46,7 @@ export function ReconnectBanks({ bankLinks, canReconnect, onReconnected, onError
     onExit: finish,
   })
 
-  useEffect(() => {
-    if (token && ready) open()
-  }, [token, ready, open])
+  useOpenLinkOnce(token, ready, open)
 
   function start(bankLink: BankLink) {
     setBusy(true)

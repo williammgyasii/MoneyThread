@@ -49,7 +49,9 @@ async def test_when_rows_were_caught_up_then_one_line_says_how_many_went_in_and_
 def test_when_the_worker_names_an_ai_gateway_then_the_model_goes_through_it():
     env = an_env(AI_SEARCH_ENABLED="1", VECTORIZE_INDEX="moneythread-transactions-local", AI_GATEWAY="moneythread-local")
 
-    model, _ = meaning_routes.meaning_tools(env, settings_from_env(env))
+    tools = meaning_routes.meaning_tools(env, settings_from_env(env))
+    assert tools is not None
+    model, _ = tools
 
     assert model.gateway == "moneythread-local"
 

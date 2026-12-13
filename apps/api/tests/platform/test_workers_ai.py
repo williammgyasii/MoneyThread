@@ -14,7 +14,7 @@ class FakeAiBinding:
     def __init__(self, reply=None, error: Exception | None = None):
         self.reply = reply
         self.error = error
-        self.runs: list[tuple[str, dict]] = []
+        self.runs: list[tuple] = []
 
     async def run(self, model: str, body: dict, *options: dict):
         self.runs.append((model, body, *options))
@@ -86,7 +86,7 @@ def test_when_a_reply_has_no_choices_but_a_response_then_that_is_its_text():
 
 async def test_when_a_chat_model_takes_longer_than_the_limit_then_the_caller_gets_model_unavailable():
     class SlowBinding(FakeAiBinding):
-        async def run(self, model, body):
+        async def run(self, model, body, *options):
             await anyio.sleep(1)
 
     with pytest.raises(ModelUnavailable):
@@ -132,7 +132,7 @@ async def test_when_texts_are_embedded_then_the_ai_call_line_counts_them_and_lea
 
 async def test_when_the_model_fails_or_is_too_slow_then_its_ai_call_line_says_which(capsys):
     class SlowBinding(FakeAiBinding):
-        async def run(self, model, body):
+        async def run(self, model, body, *options):
             await anyio.sleep(1)
 
     failing = WorkersAi(FakeAiBinding(error=RuntimeError("AiError: 3040: Capacity temporarily exceeded")))

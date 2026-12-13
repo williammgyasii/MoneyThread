@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { usePlaidLink } from 'react-plaid-link'
 import { useCreateLinkTokenMutation, useLinkBankMutation } from './api'
+import { useOpenLinkOnce } from './useOpenLinkOnce'
 
 // Must match PLAID_REDIRECT_URI on the API and Allowed redirect URIs in the Plaid dashboard.
 export const OAUTH_RETURN_PATH = '/oauth-return'
@@ -59,9 +60,7 @@ export function LinkBankButton({ onError, className, icon, labelClassName }: Pro
     if (returning === null && window.location.pathname === OAUTH_RETURN_PATH) leaveOauthReturn()
   }, [returning])
 
-  useEffect(() => {
-    if (token && ready) open()
-  }, [token, ready, open])
+  useOpenLinkOnce(token, ready, open)
 
   function start() {
     setBusy(true)

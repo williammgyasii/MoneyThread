@@ -337,6 +337,7 @@ let me: { email: string; bank_links_locked: boolean }
 let calls: string[]
 let weekTotals: unknown
 let reconnected: boolean
+let syncGate: Promise<void> | null
 let downBank: string | null
 let bodies: Record<string, unknown>
 
@@ -530,6 +531,7 @@ function fakeApi(options: { failWith?: number } = {}) {
         return json({ link_token: 'link-update-bl-1' })
       }
       if (call === 'POST /api/bank-links/sync') {
+        if (syncGate) await syncGate
         // Signing in again through Link is what lets the next refresh reach the bank.
         if (reconnected) ledger = { ...ledger, bank_links: ledger.bank_links.map((b) => ({ ...b, needs_login: false })) }
         const notSynced = ledger.bank_links.filter((b) => b.needs_login || b.id === downBank)
@@ -576,6 +578,7 @@ beforeEach(() => {
   calls = []
   weekTotals = { weeks: [] }
   reconnected = false
+  syncGate = null
   downBank = null
   bodies = {}
   plaid.opened = []
@@ -728,12 +731,17 @@ describe('App', () => {
     expect(within(reconnect).getByRole('button', { name: 'Reconnect First Platypus Bank' })).toBeInTheDocument()
   })
 
-  it('WHEN he reconnects a bank THEN Link opens for that bank, the banks refresh, and the notice goes', async () => {
+  it('WHEN he reconnects a bank THEN Link opens once for that bank, the banks refresh, and the notice goes', async () => {
     ledger = { bank_links: [{ ...platypus, needs_login: true }], accounts: [checking] }
+    // The refresh after Link takes a while; the page redraws meanwhile, and Link must not open again.
+    let answer = () => {}
+    syncGate = new Promise((resolve) => (answer = resolve))
     fakeApi()
     renderApp()
 
     await userEvent.click(await screen.findByRole('button', { name: 'Reconnect First Platypus Bank' }))
+    await waitFor(() => expect(calls).toContain('POST /api/bank-links/sync'))
+    answer()
 
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Banks to reconnect' })).not.toBeInTheDocument())
     expect(plaid.opened).toEqual([{ token: 'link-update-bl-1', receivedRedirectUri: undefined }])

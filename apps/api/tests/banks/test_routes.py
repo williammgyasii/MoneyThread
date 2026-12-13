@@ -327,6 +327,13 @@ def stream_named(client: TestClient, name: str) -> dict | None:
     return next((s for s in client.get("/api/recurring").json()["streams"] if s["merchant_name"] == name), None)
 
 
+def listed_stream(client: TestClient, name: str) -> dict:
+    """The stream by that name, which the test needs to be on the list."""
+    stream = stream_named(client, name)
+    assert stream is not None, f"{name} is not on the recurring list"
+    return stream
+
+
 async def test_when_plaid_has_only_just_spotted_a_stream_then_it_is_asked_about_and_a_proven_one_is_not(api):
     client, plaid = api
     with_a_new_stream(plaid)
@@ -341,7 +348,7 @@ async def test_when_he_says_yes_then_it_is_not_asked_again_even_after_the_next_s
     client, plaid = api
     with_a_new_stream(plaid)
     link_first_platypus(client)
-    farms = stream_named(client, "Royal Farms")
+    farms = listed_stream(client, "Royal Farms")
 
     assert client.put(f"/api/recurring/{farms['id']}/answer", json={"recurring": True}).status_code == 204
     sync_again(client, plaid)
@@ -354,7 +361,7 @@ async def test_when_he_says_no_then_it_leaves_the_list_and_the_monthly_totals(ap
     client, plaid = api
     with_a_new_stream(plaid)
     link_first_platypus(client)
-    farms = stream_named(client, "Royal Farms")
+    farms = listed_stream(client, "Royal Farms")
 
     client.put(f"/api/recurring/{farms['id']}/answer", json={"recurring": False})
     sync_again(client, plaid)
@@ -369,7 +376,7 @@ async def test_when_he_shows_a_hidden_stream_again_then_it_is_back_on_the_list_a
     client, plaid = api
     with_a_new_stream(plaid)
     link_first_platypus(client)
-    farms = stream_named(client, "Royal Farms")
+    farms = listed_stream(client, "Royal Farms")
     client.put(f"/api/recurring/{farms['id']}/answer", json={"recurring": False})
 
     client.put(f"/api/recurring/{farms['id']}/answer", json={"recurring": True})
@@ -433,11 +440,11 @@ async def test_when_plaid_calls_a_subscription_a_transfer_and_he_files_it_as_spe
 async def test_when_a_stream_is_listed_then_it_is_in_the_category_its_rows_would_be_filed_in_rules_first(api):
     client, _ = api
     link_first_platypus(client)
-    assert stream_named(client, "Netflix")["category_id"] == category_id(client, "Entertainment")
+    assert listed_stream(client, "Netflix")["category_id"] == category_id(client, "Entertainment")
 
     client.post("/api/category-rules", json={"field": "merchant", "match": "is", "value": "netflix", "category_id": category_id(client, "Church")})
 
-    assert stream_named(client, "Netflix")["category_id"] == category_id(client, "Church")
+    assert listed_stream(client, "Netflix")["category_id"] == category_id(client, "Church")
 
 
 async def test_when_the_stream_is_not_his_then_the_answer_is_refused(api):

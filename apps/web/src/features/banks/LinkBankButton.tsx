@@ -3,7 +3,7 @@ import { usePlaidLink } from 'react-plaid-link'
 import { useCreateLinkTokenMutation, useLinkBankMutation } from './api'
 
 // Must match PLAID_REDIRECT_URI on the API and Allowed redirect URIs in the Plaid dashboard.
-const OAUTH_RETURN_PATH = '/oauth-return'
+export const OAUTH_RETURN_PATH = '/oauth-return'
 // An OAuth bank reloads the page on its way back, so the token has to outlive this tab's memory.
 const LINK_TOKEN_KEY = 'moneythread.linkToken'
 

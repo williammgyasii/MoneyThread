@@ -60,6 +60,44 @@ async def test_when_one_bank_fails_then_the_others_still_sync_and_the_failure_is
     assert before is not None and after is not None and after > before
 
 
+async def test_when_plaid_says_a_bank_needs_its_login_again_then_that_bank_is_marked_and_the_others_are_not(database, new_user):
+    user = await new_user()
+    token_cipher = cipher()
+    broken_bank, _ = await linked_bank(token_cipher, database, user)
+    working_bank, _ = await linked_bank(token_cipher, database, user)
+    plaid = FakePlaid(sync_pages=[PlaidError("ITEM_LOGIN_REQUIRED", "the login details of this item have changed"), page(cursor="c2")])
+
+    await sync_bank_links(plaid, token_cipher, database, [broken_bank, working_bank], live_balances=True)
+
+    banks = {bank.id: bank for bank in (await ledger_of(database, user)).bank_links}
+    assert banks[broken_bank.id].login_needed_at is not None
+    assert banks[working_bank.id].login_needed_at is None
+
+
+async def test_when_a_bank_that_needed_its_login_syncs_again_then_the_mark_is_cleared(database, new_user):
+    user = await new_user()
+    token_cipher = cipher()
+    bank, _ = await linked_bank(token_cipher, database, user)
+    await sync_bank_links(FakePlaid(sync_pages=[PlaidError("ITEM_LOGIN_REQUIRED", "login changed")]), token_cipher, database, [bank], live_balances=True)
+    marked = (await ledger_of(database, user)).bank_links[0]
+    assert marked.login_needed_at is not None
+
+    await sync_bank_links(FakePlaid(sync_pages=[page(cursor="c2")]), token_cipher, database, [marked], live_balances=True)
+
+    assert (await ledger_of(database, user)).bank_links[0].login_needed_at is None
+
+
+async def test_when_a_bank_fails_for_another_reason_then_it_is_not_marked_as_needing_its_login(database, new_user):
+    user = await new_user()
+    token_cipher = cipher()
+    bank, _ = await linked_bank(token_cipher, database, user)
+
+    report = await sync_bank_links(FakePlaid(sync_pages=[PlaidError("INSTITUTION_DOWN", "the bank is down")]), token_cipher, database, [bank], live_balances=True)
+
+    assert report.failed == [(bank.id, "INSTITUTION_DOWN")]
+    assert (await ledger_of(database, user)).bank_links[0].login_needed_at is None
+
+
 async def test_when_no_banks_are_linked_then_plaid_is_never_called(database):
     plaid = FakePlaid()
 

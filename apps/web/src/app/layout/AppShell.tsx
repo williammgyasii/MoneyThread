@@ -2,10 +2,22 @@ import { useState } from 'react'
 import { Outlet } from 'react-router'
 import { useGetLedgerQuery } from '@/features/accounts/api'
 import { useGetMeQuery, useSyncBanksMutation, useUnlinkBankMutation } from '@/features/banks/api'
-import type { BankLink } from '@/features/banks/schemas'
+import { ReconnectBanks } from '@/features/banks/ReconnectBanks'
+import type { BankLink, Refreshed } from '@/features/banks/schemas'
 import { notice } from '@/lib/ui'
 import { Sidebar } from './Sidebar'
 import type { ShellContext } from './useShell'
+
+// What Refresh says when Plaid refused some banks; the others were still brought up to date.
+function notSyncedMessage(refreshed: Refreshed): string | null {
+  const [first] = refreshed.not_synced
+  if (first === undefined) return null
+  const names = refreshed.not_synced.map((bank) => bank.institution_name).join(' and ')
+  if (refreshed.not_synced.every((bank) => bank.needs_login)) {
+    return `${names} ${refreshed.not_synced.length === 1 ? 'needs' : 'need'} you to sign in again. Everything else is up to date.`
+  }
+  return `${names} couldn’t be reached. Try again in a minute.`
+}
 
 /** The frame around every page: the sidebar (with Refresh and Link a bank) and the page itself. */
 export function AppShell() {
@@ -19,7 +31,7 @@ export function AppShell() {
   async function refresh() {
     setMessage(null)
     try {
-      await syncBanks().unwrap()
+      setMessage(notSyncedMessage(await syncBanks().unwrap()))
     } catch {
       setMessage('Refreshing failed. Try again in a minute.')
     }
@@ -42,6 +54,8 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-28 pt-3 md:px-6 md:pb-10 md:pt-6">
+          <ReconnectBanks bankLinks={ledger?.bank_links ?? []} canReconnect={!locked} onReconnected={refresh} onError={setMessage} />
+
           {message && (
             <p role="status" className={`${notice} mb-4`}>
               {message}

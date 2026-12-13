@@ -125,6 +125,48 @@ async def test_when_bank_links_are_locked_then_refresh_still_syncs_the_banks_alr
     assert plaid.sync_cursors[-1] == "c1"
 
 
+async def test_when_a_bank_needs_its_login_again_then_refresh_answers_200_naming_it_and_the_ledger_says_so(api):
+    client, plaid = api
+    bank_link_id = link_first_platypus(client).json()["bank_link"]["id"]
+    plaid.queue_sync_page(PlaidError("ITEM_LOGIN_REQUIRED", "the login details of this item have changed"))
+
+    response = client.post("/api/bank-links/sync")
+
+    assert response.status_code == 200
+    assert response.json()["not_synced"] == [{"bank_link_id": bank_link_id, "institution_name": "First Platypus Bank", "needs_login": True}]
+    assert [bank["needs_login"] for bank in client.get("/api/ledger").json()["bank_links"]] == [True]
+
+
+async def test_when_every_bank_syncs_then_refresh_names_none(api):
+    client, plaid = api
+    link_first_platypus(client)
+    plaid.queue_sync_page(
+        SyncPage(added=[], modified=[], removed_ids=[], accounts=[], next_cursor="c2", has_more=False, update_status="HISTORICAL_UPDATE_COMPLETE")
+    )
+
+    response = client.post("/api/bank-links/sync")
+
+    assert (response.status_code, response.json()["not_synced"]) == (200, [])
+    assert [bank["needs_login"] for bank in client.get("/api/ledger").json()["bank_links"]] == [False]
+
+
+async def test_when_he_reconnects_a_bank_then_an_update_mode_link_token_comes_back(api):
+    client, _ = api
+    bank_link_id = link_first_platypus(client).json()["bank_link"]["id"]
+
+    response = client.post(f"/api/bank-links/{bank_link_id}/reconnect-token")
+
+    assert (response.status_code, response.json()) == (200, {"link_token": "link-update-for-access-for-public-sandbox-1"})
+
+
+async def test_when_he_reconnects_a_bank_that_is_not_his_then_it_is_not_found(api):
+    client, _ = api
+
+    response = client.post(f"/api/bank-links/{uuid.uuid4()}/reconnect-token")
+
+    assert response.status_code == 404
+
+
 async def test_when_a_link_token_is_asked_for_then_one_comes_back(api):
     client, _ = api
 

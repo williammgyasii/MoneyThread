@@ -137,6 +137,9 @@ class FakePlaid:
     async def create_link_token(self, *, user_id: str) -> str:
         return f"link-sandbox-for-{user_id}"
 
+    async def create_update_link_token(self, *, user_id: str, access_token: str) -> str:
+        return f"link-update-for-{access_token}"
+
     async def exchange_public_token(self, public_token: str) -> ExchangedToken:
         self.exchanged.append(public_token)
         if self._exchange_error:

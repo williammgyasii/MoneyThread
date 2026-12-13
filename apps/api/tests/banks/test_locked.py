@@ -57,6 +57,12 @@ def test_when_bank_links_are_locked_then_unlinking_is_refused_and_the_real_bank_
     assert (response.status_code, response.json()) == (409, {"detail": LOCKED_MESSAGE})
 
 
+def test_when_bank_links_are_locked_then_a_reconnect_token_is_refused_before_plaid_is_asked():
+    response = client(bank_links_locked=True).post(f"/api/bank-links/{uuid.uuid4()}/reconnect-token")
+
+    assert (response.status_code, response.json()) == (409, {"detail": LOCKED_MESSAGE})
+
+
 @pytest.mark.parametrize("locked", [True, False])
 def test_when_you_ask_who_you_are_then_it_says_whether_bank_links_are_locked(locked):
     response = client(bank_links_locked=locked).get("/api/me")

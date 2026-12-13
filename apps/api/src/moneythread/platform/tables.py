@@ -72,6 +72,8 @@ bank_links = Table(
     # When Plaid last reached the bank for transactions (/item/get), which can be hours before our own sync.
     Column("plaid_checked_at", DateTime(timezone=True)),
     Column("sync_version", Integer, nullable=False, server_default=text("0")),
+    # When Plaid first said he must sign in to the bank again (ITEM_LOGIN_REQUIRED); cleared by its next good sync.
+    Column("login_needed_at", DateTime(timezone=True)),
     _timestamp("created_at"),
     Index(None, "user_id"),
 )

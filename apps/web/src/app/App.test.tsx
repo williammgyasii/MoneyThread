@@ -34,6 +34,7 @@ const platypus: BankLink = {
   logo_url: '/api/bank-links/bl-1/logo',
   primary_color: '#1f8ad1',
   plaid_checked_at: null,
+  needs_login: false,
 }
 
 const checking: Account = {
@@ -334,6 +335,8 @@ let calendar: unknown
 let history: unknown
 let me: { email: string; bank_links_locked: boolean }
 let calls: string[]
+let reconnected: boolean
+let downBank: string | null
 let bodies: Record<string, unknown>
 
 function renderApp() {
@@ -520,7 +523,21 @@ function fakeApi(options: { failWith?: number } = {}) {
         ledger = { bank_links: [platypus], accounts: [checking, creditCard] }
         return json({ bank_link: platypus, sync: { accounts: 2, upserted: 2, removed: 0 } }, 201)
       }
-      if (call === 'POST /api/bank-links/sync') return json({ accounts: 2, upserted: 0, removed: 0 })
+      if (call === 'POST /api/bank-links/bl-1/reconnect-token') {
+        reconnected = true
+        return json({ link_token: 'link-update-bl-1' })
+      }
+      if (call === 'POST /api/bank-links/sync') {
+        // Signing in again through Link is what lets the next refresh reach the bank.
+        if (reconnected) ledger = { ...ledger, bank_links: ledger.bank_links.map((b) => ({ ...b, needs_login: false })) }
+        const notSynced = ledger.bank_links.filter((b) => b.needs_login || b.id === downBank)
+        return json({
+          accounts: 2,
+          upserted: 0,
+          removed: 0,
+          not_synced: notSynced.map((b) => ({ bank_link_id: b.id, institution_name: b.institution_name, needs_login: b.needs_login })),
+        })
+      }
       if (call === 'DELETE /api/bank-links/bl-1') {
         ledger = { bank_links: [], accounts: [] }
         return json(null, 204)
@@ -555,6 +572,8 @@ beforeEach(() => {
   history = { range: '1M', points: [{ date: localDay(), net_worth: '0.00', estimated: false }], change: '0.00', change_percent: null }
   me = { email: 'williammgyasii@gmail.com', bank_links_locked: false }
   calls = []
+  reconnected = false
+  downBank = null
   bodies = {}
   plaid.opened = []
   localStorage.clear()
@@ -694,6 +713,61 @@ describe('App', () => {
 
     await waitFor(() => expect(calls).toContain('POST /api/bank-links/sync'))
     for (const tile of tiles) await waitFor(() => expect(asked(tile)).toHaveLength(2))
+  })
+
+  it('WHEN a bank needs him to sign in again THEN a notice names it, with a Reconnect button', async () => {
+    ledger = { bank_links: [{ ...platypus, needs_login: true }], accounts: [checking] }
+    fakeApi()
+    renderApp()
+
+    const reconnect = await screen.findByRole('region', { name: 'Banks to reconnect' })
+    expect(reconnect).toHaveTextContent('First Platypus Bank needs you to sign in again')
+    expect(within(reconnect).getByRole('button', { name: 'Reconnect First Platypus Bank' })).toBeInTheDocument()
+  })
+
+  it('WHEN he reconnects a bank THEN Link opens for that bank, the banks refresh, and the notice goes', async () => {
+    ledger = { bank_links: [{ ...platypus, needs_login: true }], accounts: [checking] }
+    fakeApi()
+    renderApp()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Reconnect First Platypus Bank' }))
+
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Banks to reconnect' })).not.toBeInTheDocument())
+    expect(plaid.opened).toEqual([{ token: 'link-update-bl-1', receivedRedirectUri: undefined }])
+    expect(calls).toContain('POST /api/bank-links/sync')
+    expect(calls).not.toContain('POST /api/bank-links')
+    expect(localStorage.getItem('moneythread.reconnectToken')).toBeNull()
+  })
+
+  it('WHEN bank links are locked THEN the notice still names the bank but offers no Reconnect', async () => {
+    me = { ...me, bank_links_locked: true }
+    ledger = { bank_links: [{ ...platypus, needs_login: true }], accounts: [checking] }
+    fakeApi()
+    renderApp()
+
+    const reconnect = await screen.findByRole('region', { name: 'Banks to reconnect' })
+    await waitFor(() => expect(within(reconnect).queryByRole('button')).not.toBeInTheDocument())
+  })
+
+  it('WHEN Refresh finds a bank that needs a sign-in THEN it says which, and that the rest are up to date', async () => {
+    ledger = { bank_links: [platypus, { ...platypus, id: 'bl-2', institution_name: 'Lafayette', needs_login: true }], accounts: [checking] }
+    fakeApi()
+    renderApp()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Lafayette needs you to sign in again. Everything else is up to date.')
+  })
+
+  it('WHEN Refresh can’t reach a bank for another reason THEN it says that bank will be tried again', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    downBank = 'bl-1'
+    fakeApi()
+    renderApp()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('First Platypus Bank couldn’t be reached. Try again in a minute.')
   })
 
   it('WHEN a balance was asked of the bank live THEN the account’s sheet says as of when', async () => {

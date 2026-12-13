@@ -4,10 +4,10 @@ import {
   linkedBankSchema,
   linkTokenSchema,
   meSchema,
-  syncSummarySchema,
+  refreshedSchema,
   type LinkBankRequest,
   type Me,
-  type SyncSummary,
+  type Refreshed,
 } from './schemas'
 
 // Linking, refreshing and unlinking change everything a bank feeds: its ledger, bills and recurring money.
@@ -28,9 +28,13 @@ export const banksApi = baseApi.injectEndpoints({
       responseSchema: linkedBankSchema,
       invalidatesTags: [...BANK_DATA],
     }),
-    syncBanks: build.mutation<SyncSummary, void>({
+    createReconnectToken: build.mutation<z.infer<typeof linkTokenSchema>, string>({
+      query: (bankLinkId) => ({ url: `/bank-links/${bankLinkId}/reconnect-token`, method: 'POST' }),
+      responseSchema: linkTokenSchema,
+    }),
+    syncBanks: build.mutation<Refreshed, void>({
       query: () => ({ url: '/bank-links/sync', method: 'POST' }),
-      responseSchema: syncSummarySchema,
+      responseSchema: refreshedSchema,
       invalidatesTags: [...BANK_DATA],
     }),
     unlinkBank: build.mutation<void, string>({
@@ -42,6 +46,7 @@ export const banksApi = baseApi.injectEndpoints({
 
 export const {
   useCreateLinkTokenMutation,
+  useCreateReconnectTokenMutation,
   useGetMeQuery,
   useLinkBankMutation,
   useSyncBanksMutation,

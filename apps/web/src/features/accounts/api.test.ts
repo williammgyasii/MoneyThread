@@ -11,6 +11,7 @@ const goodLedger = {
       logo_url: '/api/bank-links/bl-1/logo',
       primary_color: '#1f8ad1',
       plaid_checked_at: null,
+      needs_login: false,
     },
   ],
   accounts: [

@@ -20,6 +20,7 @@ _columns = (
     bank_links.c.branding_checked_at,
     bank_links.c.sync_version,
     bank_links.c.plaid_checked_at,
+    bank_links.c.login_needed_at,
 )
 
 
@@ -85,6 +86,16 @@ def save_plaid_checked_at(connection: Connection, bank_link_id: UUID, checked_at
     connection.execute(update(bank_links).where(bank_links.c.id == bank_link_id).values(plaid_checked_at=checked_at))
 
 
+def save_login_needed(connection: Connection, bank_link_id: UUID, needed: bool) -> None:
+    """Marks the bank as waiting for him to sign in again, keeping the first time Plaid said so; False clears it."""
+    statement = update(bank_links).where(bank_links.c.id == bank_link_id)
+    if needed:
+        statement = statement.where(bank_links.c.login_needed_at.is_(None)).values(login_needed_at=func.now())
+    else:
+        statement = statement.values(login_needed_at=None)
+    connection.execute(statement)
+
+
 def delete_link(connection: Connection, bank_link_id: UUID) -> None:
     connection.execute(delete(bank_links).where(bank_links.c.id == bank_link_id))
 
@@ -104,4 +115,5 @@ def _bank_link(row: Row) -> BankLink:
         branding_checked_at=row.branding_checked_at,
         sync_version=row.sync_version,
         plaid_checked_at=row.plaid_checked_at,
+        login_needed_at=row.login_needed_at,
     )

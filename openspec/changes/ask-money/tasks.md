@@ -34,7 +34,7 @@ Web:
 - [ ] 3.4 No tool used and no number to give ("What's the weather?") → `cant_answer` with two example questions
 - [ ] 3.5 Model error or 20 s timeout → 503; the page says "Ask isn't answering right now", the question stays
 - [ ] 3.6 The footnote (decision 1)
-- [ ] 3.7 Daily cap (decision 2): migration 0015 if a table (0014 is find-by-meaning's); the 51st question → 429 and the page says when it's back
+- [ ] 3.7 Daily cap (decision 2): migration 0016 if a table (0014 is find-by-meaning's, 0015 reconnect-bank's); the 51st question → 429 and the page says when it's back
 - [ ] 3.8 Switch off → `POST /api/ask` 404 and no sidebar link
 - [ ] 3.9 Playwright (desktop): the cap and the off switch, by overriding the API's answer in the browser
 
@@ -46,4 +46,4 @@ Web:
 ## Ship
 
 - [ ] 5.1 Full API suite, pyright, web tests, tsc, oxlint, build; the whole Playwright spec, then the watch run
-- [ ] 5.2 `prod-plan.md`: the binding, `AI_ASK_ENABLED` off on prod, migration 0015; `browser-findings.md` per group
+- [ ] 5.2 `prod-plan.md`: the binding, `AI_ASK_ENABLED` off on prod, migration 0016; `browser-findings.md` per group

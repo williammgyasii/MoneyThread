@@ -54,6 +54,29 @@ async def test_when_a_redirect_uri_is_set_then_link_tokens_carry_it_for_oauth_ba
     assert payload["redirect_uri"] == "https://app.moneythread.org/oauth-return"
 
 
+async def test_when_a_reconnect_token_is_created_then_it_carries_the_banks_access_token_and_asks_for_no_products():
+    http = FakeHttp().answer(f"{SANDBOX}/link/token/create", {"link_token": "link-sandbox-2"})
+    oauth_client = PlaidClient(
+        client_id="client-1",
+        secret="secret-1",
+        environment="sandbox",
+        http=http,
+        redirect_uri="https://app.moneythread.org/oauth-return",
+        webhook_url="https://app.moneythread.org/api/plaid/webhook",
+    )
+
+    token = await oauth_client.create_update_link_token(user_id="user-1", access_token="access-sandbox-1")
+
+    assert token == "link-sandbox-2"
+    _, _, payload = http.requests[0]
+    assert payload is not None
+    assert payload["access_token"] == "access-sandbox-1"
+    assert payload["user"] == {"client_user_id": "user-1"}
+    assert not {"products", "optional_products", "transactions"} & payload.keys()
+    assert payload["redirect_uri"] == "https://app.moneythread.org/oauth-return"
+    assert payload["webhook"] == "https://app.moneythread.org/api/plaid/webhook"
+
+
 async def test_when_a_public_token_is_exchanged_then_the_access_token_and_item_come_back():
     http = FakeHttp().answer(
         f"{SANDBOX}/item/public_token/exchange", {"access_token": "access-sandbox-1", "item_id": "item-1"}

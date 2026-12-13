@@ -27,6 +27,8 @@ class BankLink:
     sync_version: int
     # When Plaid last reached the bank for transactions, which can be hours before our own sync; None until it says.
     plaid_checked_at: dt.datetime | None
+    # When Plaid said he must sign in to the bank again; None while it syncs.
+    login_needed_at: dt.datetime | None = None
 
 
 @dataclass(frozen=True)

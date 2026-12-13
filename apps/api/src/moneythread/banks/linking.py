@@ -6,7 +6,7 @@ from moneythread.banks import bank_links_store
 from moneythread.banks.models import BankLink
 from moneythread.banks.plaid_client import PlaidError
 from moneythread.banks.ports import Cipher, Plaid
-from moneythread.banks.syncing import SyncSummary, sync_bank_link, sync_bank_links
+from moneythread.banks.syncing import LOGIN_REQUIRED, SyncSummary, sync_bank_link, sync_bank_links
 from moneythread.platform.database import Database
 from moneythread.platform.models import User
 
@@ -17,8 +17,30 @@ class LinkedBank:
     sync: SyncSummary
 
 
+@dataclass(frozen=True)
+class NotSynced:
+    bank_link_id: UUID
+    institution_name: str
+    # Plaid wants him to sign in to the bank again; waiting won't fix it, reconnecting will.
+    needs_login: bool
+
+
+@dataclass(frozen=True)
+class Refreshed:
+    total: SyncSummary
+    not_synced: list[NotSynced]
+
+
 async def create_link_token(plaid: Plaid, user: User) -> str:
     return await plaid.create_link_token(user_id=str(user.id))
+
+
+async def create_reconnect_token(plaid: Plaid, cipher: Cipher, database: Database, user: User, bank_link_id: UUID) -> str | None:
+    """A link token for signing in to one of his banks again; None when the bank isn't his."""
+    bank_link = await database.run(lambda connection: bank_links_store.get_for_user(connection, user.id, bank_link_id))
+    if bank_link is None:
+        return None
+    return await plaid.create_update_link_token(user_id=str(user.id), access_token=cipher.decrypt(bank_link.access_token_encrypted))
 
 
 async def link_bank(
@@ -63,13 +85,13 @@ async def unlink_bank(plaid: Plaid, cipher: Cipher, database: Database, user: Us
     return True
 
 
-async def sync_all(plaid: Plaid, cipher: Cipher, database: Database, user: User) -> SyncSummary:
+async def sync_all(plaid: Plaid, cipher: Cipher, database: Database, user: User) -> Refreshed:
+    """Every bank of his, each on its own; the ones Plaid refused are named, so the rest still count as refreshed."""
     bank_links = await database.run(lambda connection: bank_links_store.list_for_user(connection, user.id))
     report = await sync_bank_links(plaid, cipher, database, bank_links, live_balances=True)
-    if report.failed:
-        _, code = report.failed[0]
-        raise PlaidError(code, "a bank could not be synced; the others were")
-    return report.total
+    names = {bank_link.id: bank_link.institution_name for bank_link in bank_links}
+    not_synced = [NotSynced(bank_link_id=link_id, institution_name=names[link_id], needs_login=code == LOGIN_REQUIRED) for link_id, code in report.failed]
+    return Refreshed(total=report.total, not_synced=not_synced)
 
 
 async def load_bank_logo(database: Database, user: User, bank_link_id: UUID) -> bytes | None:

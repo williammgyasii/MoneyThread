@@ -29,6 +29,8 @@ from moneythread.platform.database import Database
 CENTS = Decimal("0.01")
 OWED_ACCOUNT_TYPES = {"credit", "loan"}
 MUTATION_DURING_PAGINATION = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION"
+# Plaid's answer when the bank wants him to sign in again; only Link in update mode fixes it.
+LOGIN_REQUIRED = "ITEM_LOGIN_REQUIRED"
 SYNC_ATTEMPTS = 3
 FIRST_SYNC_WAITS = 10
 FIRST_SYNC_WAIT_SECONDS = 2.0
@@ -220,7 +222,11 @@ async def sync_bank_links(plaid: Plaid, cipher: Cipher, database: Database, link
             bank_sync = await sync_bank_link(plaid, cipher, database, link, live_balances=live_balances)
         except PlaidError as error:
             failed.append((link.id, error.code))
+            if error.code == LOGIN_REQUIRED:
+                await database.run(lambda connection, link_id=link.id: bank_links_store.save_login_needed(connection, link_id, True))
             continue
+        if link.login_needed_at is not None:
+            await database.run(lambda connection, link_id=link.id: bank_links_store.save_login_needed(connection, link_id, False))
         synced.append(link.id)
         unavailable.extend((link.id, product, code) for product, code in bank_sync.unavailable.items())
         summary = bank_sync.summary

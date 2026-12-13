@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from moneythread.banks.linking import sync_all, unlink_bank
+from moneythread.banks.linking import NotSynced, create_reconnect_token, sync_all, unlink_bank
 from moneythread.banks.plaid_client import PlaidError
 from tests.builders import cipher, ids, ledger_of, link, page, transactions_of
 from tests.plaid_fakes import FakePlaid, plaid_account, plaid_transaction
@@ -80,9 +80,9 @@ async def test_when_the_bank_is_refreshed_then_the_sync_continues_from_the_saved
     token_cipher = cipher()
     await link(plaid, token_cipher, database, user)
 
-    summary = await sync_all(plaid, token_cipher, database, user)
+    refreshed = await sync_all(plaid, token_cipher, database, user)
 
-    assert summary.upserted == 1
+    assert refreshed.total.upserted == 1
     assert plaid.sync_cursors == [None, "c1"]
     assert len((await transactions_of(database, user))) == 2
 
@@ -101,11 +101,45 @@ async def test_when_one_of_my_banks_fails_on_refresh_then_the_others_still_sync_
         ]
     )
 
-    with pytest.raises(PlaidError) as refused:
-        await sync_all(plaid, token_cipher, database, user)
+    refreshed = await sync_all(plaid, token_cipher, database, user)
 
-    assert refused.value.code == "ITEM_LOGIN_REQUIRED"
+    broken = next(bank for bank in (await ledger_of(database, user)).bank_links if bank.plaid_item_id == broken_item)
+    assert refreshed.total.upserted == 1
+    assert refreshed.not_synced == [NotSynced(bank_link_id=broken.id, institution_name=broken.institution_name, needs_login=True)]
     assert [t.account_id for t in (await transactions_of(database, user))] != []
+
+
+async def test_when_a_bank_fails_on_refresh_for_another_reason_then_it_is_named_without_asking_for_its_login(database, new_user):
+    user = await new_user()
+    token_cipher = cipher()
+    item_id, account_id, _ = ids()
+    linked = await link(FakePlaid(item_id=item_id, sync_pages=[page(accounts=[plaid_account(account_id)])]), token_cipher, database, user)
+
+    refreshed = await sync_all(FakePlaid(sync_pages=[PlaidError("INSTITUTION_DOWN", "the bank is down")]), token_cipher, database, user)
+
+    assert refreshed.not_synced == [NotSynced(bank_link_id=linked.bank_link.id, institution_name=linked.bank_link.institution_name, needs_login=False)]
+
+
+async def test_when_he_reconnects_a_bank_then_the_link_token_is_made_for_that_banks_access_token(database, new_user):
+    user = await new_user()
+    token_cipher = cipher()
+    item_id, account_id, _ = ids()
+    plaid = FakePlaid(item_id=item_id, sync_pages=[page(accounts=[plaid_account(account_id)])])
+    linked = await link(plaid, token_cipher, database, user)
+
+    token = await create_reconnect_token(plaid, token_cipher, database, user, linked.bank_link.id)
+
+    assert token == "link-update-for-access-for-public-sandbox-1"
+
+
+async def test_when_someone_else_asks_to_reconnect_a_bank_then_there_is_no_token(database, new_user):
+    owner, stranger = await new_user(), await new_user()
+    token_cipher = cipher()
+    item_id, account_id, _ = ids()
+    plaid = FakePlaid(item_id=item_id, sync_pages=[page(accounts=[plaid_account(account_id)])])
+    linked = await link(plaid, token_cipher, database, owner)
+
+    assert await create_reconnect_token(plaid, token_cipher, database, stranger, linked.bank_link.id) is None
 
 
 async def test_when_a_bank_is_unlinked_then_plaid_forgets_it_and_its_data_is_gone(database, new_user):

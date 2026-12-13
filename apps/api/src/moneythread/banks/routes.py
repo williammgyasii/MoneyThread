@@ -40,6 +40,7 @@ def bank_link_json(bank_link: BankLink) -> dict:
         "plaid_checked_at": bank_link.plaid_checked_at.isoformat() if bank_link.plaid_checked_at else None,
         "logo_url": f"/api/bank-links/{bank_link.id}/logo" if bank_link.has_logo else None,
         "primary_color": bank_link.primary_color,
+        "needs_login": bank_link.login_needed_at is not None,
     }
 
 
@@ -80,7 +81,23 @@ async def sync_bank_links(
     cipher: Cipher = Depends(get_cipher),
     database: Database = Depends(get_database),
 ) -> dict:
-    return asdict(await linking.sync_all(plaid, cipher, database, user))
+    refreshed = await linking.sync_all(plaid, cipher, database, user)
+    not_synced = [{**asdict(bank), "bank_link_id": str(bank.bank_link_id)} for bank in refreshed.not_synced]
+    return {**asdict(refreshed.total), "not_synced": not_synced}
+
+
+@router.post("/bank-links/{bank_link_id}/reconnect-token", dependencies=[Depends(refuse_when_bank_links_locked)])
+async def reconnect_token(
+    bank_link_id: UUID,
+    user: User = Depends(get_current_user),
+    plaid: Plaid = Depends(get_plaid),
+    cipher: Cipher = Depends(get_cipher),
+    database: Database = Depends(get_database),
+) -> dict:
+    token = await linking.create_reconnect_token(plaid, cipher, database, user, bank_link_id)
+    if token is None:
+        raise HTTPException(404, "No such bank link")
+    return {"link_token": token}
 
 
 @router.post("/plaid/webhook")

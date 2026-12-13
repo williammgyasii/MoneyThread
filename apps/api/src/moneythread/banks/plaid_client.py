@@ -79,6 +79,21 @@ class PlaidClient:
             "optional_products": ["liabilities"],
             "transactions": {"days_requested": 730},
         }
+        return await self._link_token(payload)
+
+    async def create_update_link_token(self, *, user_id: str, access_token: str) -> str:
+        """Link in update mode: he signs in to a linked bank again; the access token stays the same."""
+        payload: dict[str, Any] = {
+            "client_name": "MoneyThread",
+            "language": "en",
+            "country_codes": ["US"],
+            "user": {"client_user_id": user_id},
+            # Update mode takes no products and no product settings.
+            "access_token": access_token,
+        }
+        return await self._link_token(payload)
+
+    async def _link_token(self, payload: dict[str, Any]) -> str:
         # OAuth banks (Chase, Capital One…) send the person back here; Plaid only accepts URIs
         # registered in its dashboard.
         if self._redirect_uri:

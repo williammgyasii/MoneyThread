@@ -25,14 +25,17 @@ cd ../web && npm install
 
 ## Run locally
 
+Two terminals, one each. The API's remote bindings (Hyperdrive, Workers AI, Vectorize) need `infra.env`:
+
 ```bash
-brew install f1bonacc1/tap/process-compose   # once
-process-compose up
+# Terminal 1: the Worker on :8787, on the Neon dev branch (npm run dev:prod-copy for the copy of prod)
+cd apps/api && set -a && source ~/.config/moneythread/infra.env && set +a && npm run dev
+
+# Terminal 2: Vite on :5173, with /api proxied to the Worker
+cd apps/web && npm run dev
 ```
 
-`process-compose.yaml` starts the Worker on :8787 (Neon dev branch through the dev Hyperdrive) and, once
-`/api/health` answers, Vite on :5173 with `/api` proxied to the Worker. Already running in the background?
-`process-compose attach` opens its dashboard; `process-compose down` stops everything.
+Ctrl-C in each terminal stops it.
 
 ## Test
 

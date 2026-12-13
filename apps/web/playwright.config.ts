@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
-// Runs against the local stack (`process-compose up`): web on :5173, API on :8787.
+// Runs against the local stack (README, "Run locally"): web on :5173, API on :8787.
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.e2e.ts',

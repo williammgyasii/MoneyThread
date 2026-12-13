@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The API on this laptop against prod-copy: Plaid production, so Refresh syncs the real banks into the copy.
 # Linking and unlinking are refused (LOCK_BANK_LINKS in wrangler.jsonc, env prodcopy).
-# Started by process-compose when MONEYTHREAD_DATA=prod-copy; expects infra.env already sourced.
+# `npm run dev:prod-copy`; expects infra.env already sourced (README, "Run locally").
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

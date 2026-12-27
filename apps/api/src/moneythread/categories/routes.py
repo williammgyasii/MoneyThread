@@ -1,6 +1,5 @@
 from contextlib import contextmanager
 import datetime as dt
-from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
@@ -9,7 +8,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from moneythread.categories import editing, ruling
 from moneythread.categories.summary import load_summary
-from moneythread.categories.totals import load_totals
+from moneythread.categories.totals import load_totals, total_of
 from moneythread.categories.listing import load_categories
 from moneythread.categories.models import CATEGORY_TYPES, Category, CategorySummary, CategoryType, RuleDraft, RuleField, RuleMatch, RuleView
 from moneythread.deps import get_current_user, get_database
@@ -242,7 +241,7 @@ def totals_json(totals: list[CategoryTotal]) -> dict:
         "types": [
             {
                 "type": kind,
-                "total": money(sum((t.total for t in totals if t.type == kind), Decimal("0"))),
+                "total": money(total_of(totals, kind)),
                 "categories": [{"id": str(t.category_id), "total": money(t.total), "count": t.count} for t in totals if t.type == kind],
             }
             for kind in CATEGORY_TYPES

@@ -8,6 +8,7 @@ from moneythread.platform.database import Database
 from moneythread.platform.models import User
 from moneythread.transactions import transactions_store
 from moneythread.transactions.models import (
+    MoneyInOut,
     TransactionDetail,
     TransactionFacets,
     TransactionQuery,
@@ -17,7 +18,7 @@ from moneythread.transactions.models import (
     WeekTotal,
 )
 from moneythread.transactions.transfers import TRANSFER_WINDOW_DAYS, pair_own_transfers
-from moneythread.transactions.weekly import week_totals
+from moneythread.transactions.weekly import in_and_out, week_totals
 
 MAX_PAGE_SIZE = 200
 
@@ -51,6 +52,12 @@ async def load_week_totals(database: Database, user: User, query: TransactionQue
     """Each week of `month`, with the money in and out of every row `query`'s filters keep in it."""
     by_day = await database.run(lambda connection: transactions_store.money_by_day(connection, user.id, query))
     return week_totals(month, by_day)
+
+
+async def load_money_in_out(database: Database, user: User, query: TransactionQuery) -> MoneyInOut:
+    """The money in and out of every row `query`'s filters keep, however many pages they fill."""
+    by_day = await database.run(lambda connection: transactions_store.money_by_day(connection, user.id, query))
+    return in_and_out(by_day)
 
 
 async def load_transaction_facets(database: Database, user: User, months: tuple[dt.date, ...]) -> TransactionFacets:

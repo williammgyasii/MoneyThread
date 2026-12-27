@@ -90,3 +90,10 @@ export const CollapseIcon = ({ collapsed }: { collapsed: boolean }) => (
     <path d={collapsed ? 'm14 10 2 2-2 2' : 'm16 10-2 2 2 2'} />
   </Icon>
 )
+
+export const CoinIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8" />
+    <path d="M14.5 9.2a3.2 3.2 0 1 0 0 5.6" />
+  </Icon>
+)

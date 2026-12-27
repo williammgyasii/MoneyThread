@@ -1,0 +1,27 @@
+import { z } from 'zod'
+import { month } from '@/lib/wire'
+
+// A page an answer read, so he can check it there; month is null for a page with no month (Recurring).
+const toolUseSchema = z.object({ page: z.string(), month: month.nullable() })
+
+// `answered` comes from a tool's numbers; `cant_answer` and `unclear` come with questions Coin can answer.
+export const answerSchema = z.object({
+  text: z.string(),
+  used: z.array(toolUseSchema),
+  outcome: z.enum(['answered', 'cant_answer', 'unclear']),
+  from_page: z.array(z.string()),
+  note: z.string().nullable(),
+  examples: z.array(z.string()),
+})
+
+// One line of the stream: where Coin is looking, a piece of the answer, the whole answer, or the stream breaking.
+export const coinEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('step'), ...toolUseSchema.shape }),
+  z.object({ type: z.literal('text'), text: z.string() }),
+  z.object({ type: z.literal('done'), answer: answerSchema }),
+  z.object({ type: z.literal('error'), message: z.string() }),
+])
+
+export type Answer = z.infer<typeof answerSchema>
+export type ToolUse = z.infer<typeof toolUseSchema>
+export type CoinEvent = z.infer<typeof coinEventSchema>

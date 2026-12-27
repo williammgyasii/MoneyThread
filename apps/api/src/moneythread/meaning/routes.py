@@ -19,6 +19,8 @@ from moneythread.transactions.routes import page_query, transaction_row_json
 router = APIRouter(prefix="/api")
 
 READS = {"GET", "HEAD", "OPTIONS"}
+# Posts that change nothing: a question to Coin only reads.
+READ_ONLY_POSTS = {"/api/coin"}
 
 
 def meaning_tools(env, settings: Settings) -> tuple[WorkersAi, VectorIndex] | None:
@@ -78,6 +80,7 @@ async def catch_up_after_writes(request: Request, call_next):
     changed them (a note, a category, a rename, a Refresh), the fingerprint check finds them."""
     response = await call_next(request)
     user = getattr(request.state, "user", None)
-    if request.method not in READS and response.status_code < 400 and user is not None:
+    writes = request.method not in READS and request.url.path not in READ_ONLY_POSTS
+    if writes and response.status_code < 400 and user is not None:
         response.background = BackgroundTask(keep_up, request.scope.get("env"), user.id)
     return response

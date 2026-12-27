@@ -34,5 +34,17 @@ def test_when_an_ai_gateway_is_named_then_settings_carry_it():
     assert settings_from_env(SimpleNamespace(AI_GATEWAY="moneythread-local")).ai_gateway == "moneythread-local"
 
 
+def test_when_coin_is_switched_on_then_settings_carry_it_and_its_model():
+    settings = settings_from_env(SimpleNamespace(AI_COIN_ENABLED="1", AI_COIN_MODEL="@cf/some/other-model"))
+
+    assert (settings.ai_coin_enabled, settings.ai_coin_model) == (True, "@cf/some/other-model")
+
+
+def test_when_nothing_says_otherwise_then_coin_is_off_and_uses_gpt_oss_120b():
+    settings = settings_from_env(SimpleNamespace())
+
+    assert (settings.ai_coin_enabled, settings.ai_coin_model) == (False, "@cf/openai/gpt-oss-120b")
+
+
 def test_when_the_switch_holds_anything_but_1_then_search_by_meaning_is_off():
     assert settings_from_env(SimpleNamespace(AI_SEARCH_ENABLED="yes")).ai_search_enabled is False

@@ -1,8 +1,10 @@
 import json
+from types import SimpleNamespace
 
 import anyio
 import pytest
 
+from moneythread.platform.chat_stream import RawCall, ToolCalls, Words
 from moneythread.platform.workers_ai import EMBEDDING_MODEL, ModelUnavailable, WorkersAi, reply_text
 
 pytestmark = pytest.mark.anyio
@@ -144,3 +146,82 @@ async def test_when_the_model_fails_or_is_too_slow_then_its_ai_call_line_says_wh
     failed, slow = logged_calls(capsys)
     assert (failed["outcome"], failed["reason"]) == ("failed", "RuntimeError")
     assert (slow["outcome"], slow["reason"]) == ("timed_out", "TimeoutError")
+
+
+class FakeReadableStream:
+    """Stands in for the JS ReadableStream the binding returns for stream: true; each read hands out one chunk."""
+
+    def __init__(self, chunks: list[bytes], stall: bool = False):
+        self.chunks = list(chunks)
+        self.stall = stall
+
+    def getReader(self):  # noqa: N802 (the JS name)
+        return self
+
+    async def read(self):
+        if self.stall:
+            await anyio.sleep(1)
+        if not self.chunks:
+            return SimpleNamespace(done=True, value=None)
+        return SimpleNamespace(done=False, value=self.chunks.pop(0))
+
+
+def streamed(*deltas: dict, finish_reason: str | None = None) -> bytes:
+    lines = [{"choices": [{"index": 0, "delta": delta, "finish_reason": None}], "usage": {"neurons": 1.0}} for delta in deltas]
+    if finish_reason:
+        lines.append({"choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]})
+    return "".join(f"data: {json.dumps(line, ensure_ascii=False)}\n\n" for line in lines).encode() + b"data: [DONE]\n\n"
+
+
+TOOLS = [{"type": "function", "function": {"name": "category_totals", "parameters": {"type": "object", "properties": {}}}}]
+
+
+async def test_when_a_chat_streams_then_it_asks_for_a_stream_with_the_tools_and_hands_out_the_words():
+    binding = FakeAiBinding(reply=FakeReadableStream([streamed({"content": "You spent "}, {"content": "$214.60."})]))
+    messages = [{"role": "user", "content": "Eating out in November?"}]
+
+    pieces = [p async for p in WorkersAi(binding).chat_stream("@cf/openai/gpt-oss-120b", messages, tools=TOOLS, max_tokens=4000)]
+
+    assert binding.runs == [
+        (
+            "@cf/openai/gpt-oss-120b",
+            {"messages": messages, "tools": TOOLS, "max_tokens": 4000, "stream": True, "reasoning": {"effort": "low"}},
+        )
+    ]
+    assert pieces == [Words("You spent "), Words("$214.60.")]
+
+
+async def test_when_a_streamed_tool_call_and_a_letter_are_cut_across_chunks_then_both_come_out_whole():
+    whole = streamed({"content": "Café "}) + streamed(
+        {"tool_calls": [{"index": 0, "id": "call-1", "function": {"name": "category_totals", "arguments": '{"month": "2026-11"}'}}]},
+        finish_reason="tool_calls",
+    )
+    cut = whole.index("é".encode()) + 1
+    binding = FakeAiBinding(reply=FakeReadableStream([whole[:cut], whole[cut:]]))
+
+    pieces = [p async for p in WorkersAi(binding).chat_stream("@cf/openai/gpt-oss-120b", [], tools=TOOLS, max_tokens=4000)]
+
+    assert pieces == [Words("Café "), ToolCalls([RawCall("call-1", "category_totals", '{"month": "2026-11"}')])]
+
+
+async def test_when_the_stream_stalls_or_breaks_then_the_caller_gets_model_unavailable_and_one_line_says_so(capsys):
+    stalled = WorkersAi(FakeAiBinding(reply=FakeReadableStream([], stall=True)))
+    broken = WorkersAi(FakeAiBinding(reply=FakeReadableStream([b"data: {not json\n\n"])))
+
+    with pytest.raises(ModelUnavailable):
+        [p async for p in stalled.chat_stream("@cf/openai/gpt-oss-120b", [], tools=TOOLS, max_tokens=10, timeout_seconds=0.01)]
+    with pytest.raises(ModelUnavailable):
+        [p async for p in broken.chat_stream("@cf/openai/gpt-oss-120b", [], tools=TOOLS, max_tokens=10)]
+
+    slow, failed = logged_calls(capsys)
+    assert (slow["outcome"], failed["outcome"]) == ("timed_out", "failed")
+
+
+async def test_when_a_stream_finishes_then_one_ai_call_line_says_its_neurons_but_no_words(capsys):
+    binding = FakeAiBinding(reply=FakeReadableStream([streamed({"content": "Kofi's dinner"}, {"content": " was $40."})]))
+
+    [p async for p in WorkersAi(binding).chat_stream("@cf/openai/gpt-oss-120b", [], tools=TOOLS, max_tokens=4000)]
+
+    [line] = logged_calls(capsys)
+    assert (line["outcome"], line["streamed"], line["neurons"]) == ("ok", True, 2.0)
+    assert "Kofi" not in json.dumps(line)

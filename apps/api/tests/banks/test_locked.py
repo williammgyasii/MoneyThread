@@ -67,7 +67,7 @@ def test_when_bank_links_are_locked_then_a_reconnect_token_is_refused_before_pla
 def test_when_you_ask_who_you_are_then_it_says_whether_bank_links_are_locked(locked):
     response = client(bank_links_locked=locked).get("/api/me")
 
-    assert response.json() == {"email": "williammgyasii@gmail.com", "bank_links_locked": locked}
+    assert response.json() == {"email": "williammgyasii@gmail.com", "bank_links_locked": locked, "coin": False}
 
 
 @pytest.mark.parametrize(("value", "locked"), [("1", True), (None, False), ("0", False), ("", False)])

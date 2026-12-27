@@ -1,6 +1,5 @@
 from dataclasses import replace
-import datetime as dt
-from typing import Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,21 +12,17 @@ from moneythread.platform.database import Database
 from moneythread.platform.models import User
 from moneythread.platform.money_json import money
 from moneythread.platform.months import Months, first_days
-from moneythread.platform.weeks import Week, week_span
-from moneythread.transactions.cursor import decode_cursor, encode_cursor
+from moneythread.transactions.cursor import encode_cursor
 from moneythread.transactions.listing import (
-    MAX_PAGE_SIZE,
     load_transaction_detail,
     load_transaction_facets,
     load_transactions_page,
     load_week_totals,
 )
 from moneythread.transactions.models import (
-    Direction,
     TransactionDetail,
     TransactionFacets,
     TransactionQuery,
-    TransactionSort,
     TransactionsPage,
     FiledCategory,
     TransactionView,
@@ -35,47 +30,16 @@ from moneythread.transactions.models import (
     WeekTotal,
 )
 from moneythread.transactions.notes import save_deleted, save_note
+from moneythread.transactions.query import PageFilters, to_query
 from moneythread.transactions.times import bank_time
 
 router = APIRouter(prefix="/api")
 
 
-def page_query(
-    sort: TransactionSort = TransactionSort.DATE,
-    dir: Literal["asc", "desc"] = "desc",
-    q: str | None = Query(None, max_length=200),
-    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
-    cursor: str | None = None,
-    account: list[UUID] = Query([]),
-    category: list[UUID] = Query([]),
-    direction: Direction | None = None,
-    pending: bool | None = None,
-    month: Months = None,
-    week: dt.date | None = None,
-    transfers: Literal["hide"] | None = None,
-    stream: UUID | None = None,
-    deleted: bool = False,
-) -> TransactionQuery:
+def page_query(filters: Annotated[PageFilters, Query()]) -> TransactionQuery:
     """The Transactions page's sort, search and filters, as its address carries them."""
     try:
-        after = decode_cursor(cursor) if cursor else None
-        months = first_days(month)
-        return TransactionQuery(
-            sort=sort,
-            descending=dir == "desc",
-            search=q or None,
-            page_size=page_size,
-            after=after,
-            account_ids=tuple(account),
-            category_ids=tuple(category),
-            direction=direction,
-            pending=pending,
-            months=months,
-            week=_week_in(week, months) if week else None,
-            hide_own_transfers=transfers == "hide",
-            stream_id=stream,
-            deleted=deleted,
-        )
+        return to_query(filters)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 
@@ -92,13 +56,6 @@ async def get_transactions(
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     return transactions_page_json(page)
-
-
-def _week_in(start: dt.date, months: tuple[dt.date, ...]) -> Week:
-    """A week is one of the one tagged month's; across two months its days would belong to neither."""
-    if len(months) != 1 or (start.year, start.month) != (months[0].year, months[0].month):
-        raise ValueError("a week needs exactly its own month tagged")
-    return week_span(start)
 
 
 @router.get("/transactions/weeks")

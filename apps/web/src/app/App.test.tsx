@@ -344,7 +344,12 @@ let budgetFails: boolean
 let budgetLoadFails: boolean
 let calendar: unknown
 let history: unknown
-let me: { email: string; bank_links_locked: boolean }
+let me: { email: string; bank_links_locked: boolean; coin: boolean }
+// What POST /api/coin streams back, line by line; the lines after the first wait for `coinGate`.
+let coinAnswer: { status: number; lines: unknown[] }
+let coinGate: Promise<void> | null
+// Holds the whole reply back, as the API does while the model picks its first page.
+let coinHeld: Promise<void> | null
 let calls: string[]
 let weekTotals: unknown
 let reconnected: boolean
@@ -455,6 +460,21 @@ function setBudgetAnswer(pathname: string, amount: string | null) {
   return json({ amount })
 }
 
+async function coinStream() {
+  if (coinHeld) await coinHeld
+  if (coinAnswer.status !== 200) return json({ detail: "Coin isn't answering right now" }, coinAnswer.status)
+  const [first, ...rest] = coinAnswer.lines.map((line) => new TextEncoder().encode(`data: ${JSON.stringify(line)}\n\n`))
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      if (first) controller.enqueue(first)
+      if (coinGate) await coinGate
+      for (const line of rest) controller.enqueue(line)
+      controller.close()
+    },
+  })
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+}
+
 // Like the API: a Yes or No moves a payer from the suggestions to the answers, Undo moves it back.
 function answerPayer(method: string, key: string, body: unknown) {
   const waiting = payers.suggestions.find((s) => s.payer_key === key)
@@ -485,6 +505,7 @@ function fakeApi(options: { failWith?: number } = {}) {
       if (text) bodies[call] = JSON.parse(text)
       if (options.failWith) return json({ detail: 'boom' }, options.failWith)
       if (call === 'GET /api/me') return json(me)
+      if (call === 'POST /api/coin') return coinStream()
       if (call.startsWith('GET /api/ledger')) return json(ledger)
       if (call.startsWith('GET /api/accounts/history')) return json({ accounts: [] })
       if (request.method === 'PUT' && pathname.endsWith('/note')) {
@@ -630,7 +651,10 @@ beforeEach(() => {
   budgetLoadFails = false
   calendar = { month: thisMonth, days: [] }
   history = { range: '1M', points: [{ date: localDay(), net_worth: '0.00', estimated: false }], change: '0.00', change_percent: null }
-  me = { email: 'williammgyasii@gmail.com', bank_links_locked: false }
+  me = { email: 'williammgyasii@gmail.com', bank_links_locked: false, coin: false }
+  coinAnswer = { status: 200, lines: [] }
+  coinGate = null
+  coinHeld = null
   calls = []
   weekTotals = { weeks: [] }
   reconnected = false
@@ -3565,6 +3589,314 @@ describe('Week by week', () => {
     const table = await screen.findByRole('table', { name: 'Transactions' })
     expect(within(table).getAllByRole('row').filter((row) => row.hasAttribute('data-week'))).toEqual([])
     expect(calls.some((call) => call.startsWith('GET /api/transactions/weeks'))).toBe(false)
+  })
+})
+
+describe('Coin', () => {
+  const question = 'How much did I spend on Eating out in November?'
+  const answered = {
+    text: 'You spent $214.60 on Eating out in November.',
+    used: [{ page: 'Categories', month: '2026-11' }],
+    outcome: 'answered',
+    from_page: [],
+    note: 'From your own pages; not financial advice.',
+    examples: [],
+  }
+  const examples = ['How much did I spend on Eating out in November?', 'What did I spend the most on this month?']
+
+  beforeEach(() => {
+    ledger = { bank_links: [platypus], accounts: [checking, creditCard] }
+    me = { ...me, coin: true }
+    coinAnswer = {
+      status: 200,
+      lines: [
+        { type: 'step', page: 'Categories', month: '2026-11' },
+        { type: 'text', text: 'You spent ' },
+        { type: 'text', text: '$214.60 on Eating out in November.' },
+        { type: 'done', answer: answered },
+      ],
+    }
+  })
+
+  function coin() {
+    return screen.getByRole('complementary', { name: 'Coin' })
+  }
+
+  async function ask(words: string) {
+    await userEvent.type(within(coin()).getByRole('textbox', { name: 'Ask Coin' }), `${words}{Enter}`)
+  }
+
+  function earlierSent() {
+    return (bodies['POST /api/coin'] as { earlier: { question: string; answer: string }[] }).earlier
+  }
+
+  it('WHEN Coin is on and he clicks Ask Coin THEN the panel opens with questions to start from', async () => {
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    expect(within(coin()).getByRole('textbox', { name: 'Ask Coin' })).toHaveFocus()
+    expect(within(coin()).getByRole('button', { name: 'What did I spend the most on this month?' })).toBeInTheDocument()
+  })
+
+  it('WHEN Coin is off THEN there is no way to open it', async () => {
+    me = { ...me, coin: false }
+    fakeApi()
+    openAt('/transactions')
+
+    await screen.findByRole('heading', { level: 1, name: 'Transactions' })
+    expect(screen.queryByRole('button', { name: 'Ask Coin' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN he asks THEN it says where it is looking, the words come in, and the answer names the page it read', async () => {
+    let release = () => {}
+    coinGate = new Promise((resolve) => (release = resolve))
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask(question)
+
+    expect(await within(coin()).findByText('Looking at Categories, November 2026…')).toBeInTheDocument()
+    expect(bodies['POST /api/coin']).toEqual({ question, today: localDay(), page: { path: '/transactions', params: {} }, earlier: [] })
+    expect(within(coin()).getByRole('textbox', { name: 'Ask Coin' })).toHaveValue('')
+    release()
+    expect(await within(coin()).findByText('You spent $214.60 on Eating out in November.')).toBeInTheDocument()
+    expect(within(coin()).getByText('How I got this: Categories, November 2026')).toBeInTheDocument()
+    expect(within(coin()).getByText('From your own pages; not financial advice.')).toBeInTheDocument()
+    expect(within(coin()).queryByText(/Looking at/)).not.toBeInTheDocument()
+  })
+
+  it('WHEN he asks on a filtered page THEN the page and its filters go with the question', async () => {
+    fakeApi()
+    openAt('/transactions?month=2026-12&month=2026-11&q=uber')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask('How much are these?')
+
+    await waitFor(() =>
+      expect(bodies['POST /api/coin']).toMatchObject({ page: { path: '/transactions', params: { month: ['2026-12', '2026-11'], q: ['uber'] } } }),
+    )
+  })
+
+  it('WHEN the answer took the month from his page THEN it says so', async () => {
+    coinAnswer = {
+      status: 200,
+      lines: [{ type: 'done', answer: { ...answered, text: 'You spent $186.10.', used: [{ page: 'Categories', month: '2026-12' }], from_page: ['December 2026'] } }],
+    }
+    fakeApi()
+    openAt('/transactions?month=2026-12')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask('How much did I spend on Eating out?')
+
+    expect(await within(coin()).findByText('How I got this: Categories, December 2026 (the month on your page)')).toBeInTheDocument()
+  })
+
+  it('WHEN he goes to another page THEN the panel stays open with the answer', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask(question)
+    await within(coin()).findByText('You spent $214.60 on Eating out in November.')
+
+    await userEvent.click(within(sidebar()).getByRole('link', { name: 'Budget' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Budget' })).toBeInTheDocument()
+    expect(within(coin()).getByText('You spent $214.60 on Eating out in November.')).toBeInTheDocument()
+  })
+
+  it('WHEN he closes it THEN the panel goes', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await userEvent.click(within(coin()).getByRole('button', { name: 'Close Coin' }))
+
+    expect(screen.queryByRole('complementary', { name: 'Coin' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN he presses Enter THEN his question shows at once and Coin says it is thinking, before the API answers', async () => {
+    let answer = () => {}
+    coinHeld = new Promise((resolve) => (answer = resolve))
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask(question)
+
+    expect(within(coin()).getByText(question)).toBeInTheDocument()
+    expect(within(coin()).getByRole('status', { name: 'Coin is thinking' })).toBeInTheDocument()
+    expect(within(coin()).getByRole('textbox', { name: 'Ask Coin' })).toHaveValue('')
+    answer()
+    expect(await within(coin()).findByText('You spent $214.60 on Eating out in November.')).toBeInTheDocument()
+    expect(within(coin()).queryByRole('status', { name: 'Coin is thinking' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN he closes Coin and opens it again THEN the conversation is still there', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask(question)
+    await within(coin()).findByText('You spent $214.60 on Eating out in November.')
+
+    await userEvent.click(within(coin()).getByRole('button', { name: 'Close Coin' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask Coin' }))
+
+    expect(within(coin()).getByText(question)).toBeInTheDocument()
+    expect(within(coin()).getByText('You spent $214.60 on Eating out in November.')).toBeInTheDocument()
+  })
+
+  it('WHEN he asks a second question THEN the first question and its answer go with it', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask(question)
+    await within(coin()).findByText('You spent $214.60 on Eating out in November.')
+
+    await ask('And in October?')
+
+    await waitFor(() =>
+      expect(bodies['POST /api/coin']).toMatchObject({
+        question: 'And in October?',
+        earlier: [{ question, answer: 'You spent $214.60 on Eating out in November.' }],
+      }),
+    )
+  })
+
+  it('WHEN he has asked seven questions THEN only the last six go with the eighth', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) {
+      coinAnswer = { status: 200, lines: [{ type: 'done', answer: { ...answered, text: `Answer ${n}.` } }] }
+      await ask(`Question ${n}?`)
+      await within(coin()).findByText(`Answer ${n}.`)
+    }
+
+    await ask('Question 8?')
+
+    await waitFor(() => expect(bodies['POST /api/coin']).toMatchObject({ question: 'Question 8?' }))
+    expect(earlierSent().map((turn) => turn.question)).toEqual([
+      'Question 2?', 'Question 3?', 'Question 4?', 'Question 5?', 'Question 6?', 'Question 7?',
+    ])
+  })
+
+  it('WHEN an earlier answer is longer than the API takes THEN its first 2,000 characters go with the next question', async () => {
+    coinAnswer = { status: 200, lines: [{ type: 'done', answer: { ...answered, text: 'x'.repeat(2500) } }] }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask(question)
+    await within(coin()).findByText('x'.repeat(2500))
+
+    await ask('And in October?')
+
+    await waitFor(() => expect(bodies['POST /api/coin']).toMatchObject({ question: 'And in October?' }))
+    expect(earlierSent()).toEqual([{ question, answer: 'x'.repeat(2000) }])
+  })
+
+  it('WHEN an answer was cut off THEN it does not go with the next question', async () => {
+    coinAnswer = { status: 200, lines: [{ type: 'text', text: 'You spent ' }, { type: 'error', message: 'cut_off' }] }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask(question)
+    await within(coin()).findByRole('alert')
+    coinAnswer = { status: 200, lines: [{ type: 'done', answer: answered }] }
+
+    await ask('Try again?')
+
+    await waitFor(() => expect(bodies['POST /api/coin']).toMatchObject({ question: 'Try again?', earlier: [] }))
+  })
+
+  it('WHEN he presses New and asks THEN nothing from before goes with the question', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask(question)
+    await within(coin()).findByText('You spent $214.60 on Eating out in November.')
+    await userEvent.click(within(coin()).getByRole('button', { name: 'New conversation' }))
+
+    await ask('And in October?')
+
+    await waitFor(() => expect(bodies['POST /api/coin']).toMatchObject({ question: 'And in October?', earlier: [] }))
+  })
+
+  it('WHEN he presses New THEN the conversation is cleared and the questions to start from come back', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    expect(within(coin()).queryByRole('button', { name: 'New conversation' })).not.toBeInTheDocument()
+    await ask(question)
+    await within(coin()).findByText('You spent $214.60 on Eating out in November.')
+
+    await userEvent.click(within(coin()).getByRole('button', { name: 'New conversation' }))
+
+    expect(within(coin()).queryByText('You spent $214.60 on Eating out in November.')).not.toBeInTheDocument()
+    expect(within(coin()).getByRole('button', { name: 'What did I spend the most on this month?' })).toBeInTheDocument()
+    expect(within(coin()).getByRole('textbox', { name: 'Ask Coin' })).toHaveFocus()
+  })
+
+  it('WHEN the answer has a bold total and a short list THEN they show as bold and a list, without the marks', async () => {
+    const text = '**$4,895.48** came in this month.\n- Paycheck: **$4,859.95**\n- Other income: $35.53'
+    coinAnswer = { status: 200, lines: [{ type: 'done', answer: { ...answered, text, used: [{ page: 'Categories', month: '2026-12' }] } }] }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask('How much came in this month?')
+
+    const list = await within(coin()).findByRole('list')
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Paycheck: $4,859.95', 'Other income: $35.53'])
+    expect(within(coin()).getByText('$4,895.48').tagName).toBe('STRONG')
+    expect(within(coin()).getByText('$4,859.95').tagName).toBe('STRONG')
+    expect(coin().textContent).not.toContain('**')
+  })
+
+  it('WHEN Coin is not answering THEN it says so, his question leaves the conversation and goes back in the box', async () => {
+    coinAnswer = { status: 503, lines: [] }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask(question)
+
+    expect(await within(coin()).findByRole('alert')).toHaveTextContent("Coin isn't answering right now. Try again in a minute.")
+    expect(within(coin()).getByRole('textbox', { name: 'Ask Coin' })).toHaveValue(question)
+    expect(within(coin()).queryByText(question, { ignore: 'textarea' })).not.toBeInTheDocument()
+    expect(within(coin()).getByRole('button', { name: 'What did I spend the most on this month?' })).toBeInTheDocument()
+  })
+
+  it('WHEN the answer is cut off halfway THEN what came stays and it says it was cut off', async () => {
+    coinAnswer = { status: 200, lines: [{ type: 'text', text: 'You spent ' }, { type: 'error', message: 'cut_off' }] }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask(question)
+
+    expect(await within(coin()).findByRole('alert')).toHaveTextContent('The answer was cut off. Ask again?')
+    expect(within(coin()).getByText('You spent')).toBeInTheDocument()
+  })
+
+  it('WHEN Coin cannot answer THEN it offers questions it can, and clicking one asks it', async () => {
+    coinAnswer = {
+      status: 200,
+      lines: [{ type: 'done', answer: { ...answered, text: 'I can only answer questions about your money.', used: [], outcome: 'cant_answer', note: null, examples } }],
+    }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask("What's the weather in Accra?")
+    await within(coin()).findByText('I can only answer questions about your money.')
+    expect(within(coin()).queryByText(/How I got this/)).not.toBeInTheDocument()
+    coinAnswer = { status: 200, lines: [{ type: 'done', answer: answered }] }
+
+    await userEvent.click(within(coin()).getByRole('button', { name: 'What did I spend the most on this month?' }))
+
+    await waitFor(() => expect(bodies['POST /api/coin']).toMatchObject({ question: 'What did I spend the most on this month?' }))
   })
 })
 

@@ -46,7 +46,7 @@ def bank_link_json(bank_link: BankLink) -> dict:
 
 @router.get("/me")
 async def me(user: User = Depends(get_current_user), settings: Settings = Depends(get_settings)) -> dict:
-    return {"email": user.email, "bank_links_locked": settings.bank_links_locked}
+    return {"email": user.email, "bank_links_locked": settings.bank_links_locked, "coin": settings.ai_coin_enabled}
 
 
 @router.post("/link-token", dependencies=[Depends(refuse_when_bank_links_locked)])

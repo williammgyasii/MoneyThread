@@ -3,20 +3,30 @@
 import math
 from uuid import UUID
 
+from moneythread.platform.chat_stream import ToolCalls, Words
 from moneythread.platform.vectorize import IndexUnavailable, Vector
 from moneythread.platform.workers_ai import ModelUnavailable
 
 
 class FakeModel:
     """Embeds by keyword: a text holding a key of `meanings` gets that key's vector, anything else [0, 0, 1].
-    Chats with the queued `replies` in turn (the last one repeats)."""
+    Chats with the queued `replies` in turn (the last one repeats). Streams the queued `streams` in turn, one per
+    call; an exception in a stream is raised when its turn comes, as a stream that breaks halfway."""
 
-    def __init__(self, meanings: dict[str, list[float]] | None = None, replies: list[str] | None = None, down: bool = False):
+    def __init__(
+        self,
+        meanings: dict[str, list[float]] | None = None,
+        replies: list[str] | None = None,
+        streams: list[list[Words | ToolCalls | Exception]] | None = None,
+        down: bool = False,
+    ):
         self.meanings = meanings or {}
         self.replies = replies or []
+        self.streams = streams or []
         self.down = down
         self.embedded: list[list[str]] = []
         self.chats: list[list[dict]] = []
+        self.streamed: list[dict] = []
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if self.down:
@@ -30,6 +40,16 @@ class FakeModel:
         self.chats.append(messages)
         reply = self.replies[min(len(self.chats), len(self.replies)) - 1]
         return {"choices": [{"message": {"role": "assistant", "content": reply}}]}
+
+    async def chat_stream(self, model: str, messages: list[dict], *, tools: list[dict], **options):
+        if self.down:
+            raise ModelUnavailable("down")
+        # A copy: the caller keeps adding to its list after the call.
+        self.streamed.append({"model": model, "messages": [dict(m) for m in messages], "tools": tools, **options})
+        for piece in self.streams[min(len(self.streamed), len(self.streams)) - 1]:
+            if isinstance(piece, Exception):
+                raise piece
+            yield piece
 
 
 class FakeIndex:

@@ -26,6 +26,9 @@ class Settings:
     vectorize_index: str | None = None
     # The AI Gateway in front of both models (infra/ai_gateway.tf); none calls Workers AI directly.
     ai_gateway: str | None = None
+    # Coin, the assistant: answers questions from the pages' own numbers.
+    ai_coin_enabled: bool = False
+    ai_coin_model: str = "@cf/openai/gpt-oss-120b"
 
 
 def _read(env, name: str) -> str | None:
@@ -49,6 +52,8 @@ def settings_from_env(env) -> Settings:
         ai_search_enabled=_read(env, "AI_SEARCH_ENABLED") == "1",
         vectorize_index=_read(env, "VECTORIZE_INDEX"),
         ai_gateway=_read(env, "AI_GATEWAY"),
+        ai_coin_enabled=_read(env, "AI_COIN_ENABLED") == "1",
+        ai_coin_model=_read(env, "AI_COIN_MODEL") or "@cf/openai/gpt-oss-120b",
     )
 
 

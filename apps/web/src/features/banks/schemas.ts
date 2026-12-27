@@ -13,10 +13,11 @@ export const bankLinkSchema = z.object({
   needs_login: z.boolean(),
 })
 
-// Who is signed in; bank links are locked when this API runs on a copy of prod.
+// Who is signed in; bank links are locked when this API runs on a copy of prod; `coin` is whether Coin is switched on.
 export const meSchema = z.object({
   email: z.string(),
   bank_links_locked: z.boolean(),
+  coin: z.boolean(),
 })
 
 export const syncSummarySchema = z.object({

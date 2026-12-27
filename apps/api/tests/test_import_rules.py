@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).parents[1] / "src" / "moneythread"
-AREAS = ["accounts", "banks", "budgets", "categories", "health", "home", "meaning", "payers", "planning", "transactions"]
+AREAS = ["accounts", "banks", "budgets", "categories", "coin", "health", "home", "meaning", "payers", "planning", "transactions"]
 
 # Pure code any store may build its rows or queries from, and why. Adding a line is a design decision.
 SHARED_EXPRESSIONS = {
@@ -40,6 +40,19 @@ CROSS_AREA_STORES = {
 }
 
 
+# Coin answers from the same functions the pages call, so its numbers match theirs. Adding a line is a design decision.
+COIN_READS = {
+    "budgets.budgeting": "the Budget page's month",
+    "categories.listing": "a total is named by its category",
+    "categories.totals": "the Categories page's totals",
+    "meaning.finding": "the Transactions page's search by meaning",
+    "meaning.routes": "search by meaning's model and index, when it's on",
+    "planning.recurring": "the Recurring page's bills and income",
+    "transactions.listing": "the Transactions page's rows and the money of every row under its filters",
+    "transactions.query": "the Transactions page's filters, read from its address as the page reads them",
+}
+
+
 def module_name(path: Path) -> str:
     return ".".join(path.relative_to(PACKAGE).with_suffix("").parts)
 
@@ -63,7 +76,7 @@ def is_module(dotted: str) -> bool:
 
 
 def area_files(*areas: str) -> list[Path]:
-    return sorted(path for area in areas for path in (PACKAGE / area).glob("*.py") if path.name != "__init__.py")
+    return sorted(path for area in areas for path in (PACKAGE / area).rglob("*.py") if path.name != "__init__.py")
 
 
 def is_store(module: str) -> bool:
@@ -115,3 +128,14 @@ def test_only_routes_use_the_request_wiring():
     for path in area_files(*AREAS):
         if path.stem != "routes":
             assert "deps" not in imported_modules(path), module_name(path)
+
+
+def test_coin_reads_other_areas_only_through_the_functions_their_pages_use():
+    reaches = {
+        target
+        for path in area_files("coin")
+        for target in imported_modules(path)
+        if area_of(target) in AREAS and area_of(target) != "coin" and not target.endswith((".models", ".ports"))
+    }
+
+    assert reaches == COIN_READS.keys()

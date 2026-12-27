@@ -59,7 +59,9 @@
         "DEV_USER_EMAIL": "williammgyasii@gmail.com",
         "AI_SEARCH_ENABLED": "1",
         "VECTORIZE_INDEX": "moneythread-transactions-local",
-        "AI_GATEWAY": "moneythread-local"
+        "AI_GATEWAY": "moneythread-local",
+        // Coin, on the laptop only until its release (openspec/changes/coin/prod-plan.md).
+        "AI_COIN_ENABLED": "1"
       }
     },
     // Local development on a copy of prod (Neon branch prod-copy): real banks, Plaid production. Never deployed.
@@ -78,7 +80,9 @@
         "LOCK_BANK_LINKS": "1",
         "AI_SEARCH_ENABLED": "1",
         "VECTORIZE_INDEX": "moneythread-transactions-local",
-        "AI_GATEWAY": "moneythread-local"
+        "AI_GATEWAY": "moneythread-local",
+        // Coin, on the laptop only until its release (openspec/changes/coin/prod-plan.md).
+        "AI_COIN_ENABLED": "1"
       }
     }
   }

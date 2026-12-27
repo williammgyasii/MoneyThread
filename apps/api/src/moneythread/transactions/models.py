@@ -228,6 +228,15 @@ class DayMoney:
 
 
 @dataclass(frozen=True)
+class MoneyInOut:
+    """Every row under the filters, added up: what came in and what went out (negative), apart."""
+
+    money_in: Decimal
+    money_out: Decimal
+    count: int
+
+
+@dataclass(frozen=True)
 class WeekTotal:
     week: Week
     money_in: Decimal

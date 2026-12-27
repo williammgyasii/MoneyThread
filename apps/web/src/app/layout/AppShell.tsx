@@ -3,6 +3,8 @@ import { Outlet } from 'react-router'
 import { useGetLedgerQuery } from '@/features/accounts/api'
 import { useGetMeQuery, useSyncBanksMutation, useUnlinkBankMutation } from '@/features/banks/api'
 import { ReconnectBanks } from '@/features/banks/ReconnectBanks'
+import { CoinPanel } from '@/features/coin/CoinPanel'
+import { useCoin } from '@/features/coin/useCoin'
 import type { BankLink, Refreshed } from '@/features/banks/schemas'
 import { PayerBar } from '@/features/payers/PayerBar'
 import { notice } from '@/lib/ui'
@@ -20,7 +22,7 @@ function notSyncedMessage(refreshed: Refreshed): string | null {
   return `${names} couldn’t be reached. Try again in a minute.`
 }
 
-/** The frame around every page: the sidebar (with Refresh and Link a bank) and the page itself. */
+/** The frame around every page: the sidebar (with Refresh and Link a bank), the page itself, and Coin beside it. */
 export function AppShell() {
   const { data: ledger, isLoading, isError } = useGetLedgerQuery()
   const { data: me } = useGetMeQuery()
@@ -28,6 +30,8 @@ export function AppShell() {
   const [syncBanks, { isLoading: refreshing }] = useSyncBanksMutation()
   const [unlinkBank] = useUnlinkBankMutation()
   const [message, setMessage] = useState<string | null>(null)
+  const [coinOpen, setCoinOpen] = useState(false)
+  const coin = useCoin()
 
   async function refresh() {
     setMessage(null)
@@ -51,7 +55,10 @@ export function AppShell() {
 
   return (
     <div className="min-h-dvh md:flex">
-      <Sidebar bank={ledger ? { linked, canLink: !locked, refreshing, onRefresh: refresh, onLinkError: setMessage } : null} />
+      <Sidebar
+        bank={ledger ? { linked, canLink: !locked, refreshing, onRefresh: refresh, onLinkError: setMessage } : null}
+        coin={me?.coin ? { open: coinOpen, onToggle: () => setCoinOpen((open) => !open) } : null}
+      />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-28 pt-3 md:px-6 md:pb-10 md:pt-6">
@@ -79,6 +86,8 @@ export function AppShell() {
           {ledger && linked && <Outlet context={{ ledger, onUnlink: locked ? null : unlink } satisfies ShellContext} />}
         </main>
       </div>
+
+      {me?.coin && coinOpen && <CoinPanel coin={coin} onClose={() => setCoinOpen(false)} />}
     </div>
   )
 }

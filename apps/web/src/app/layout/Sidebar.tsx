@@ -1,7 +1,8 @@
 import { Fragment, type ComponentType } from 'react'
 import { Link, useLocation } from 'react-router'
 import { LinkBankButton } from '@/features/banks/LinkBankButton'
-import { AccountsIcon, BillsIcon, BudgetIcon, CategoriesIcon, CollapseIcon, HomeIcon, PlusIcon, RecurringIcon, RefreshIcon, TransactionsIcon } from './icons'
+import { COIN_PANEL_ID } from '@/features/coin/CoinPanel'
+import { AccountsIcon, BillsIcon, BudgetIcon, CategoriesIcon, CoinIcon, CollapseIcon, HomeIcon, PlusIcon, RecurringIcon, RefreshIcon, TransactionsIcon } from './icons'
 import { useSidebarCollapsed } from './useSidebarCollapsed'
 
 // `desktopOnly`: left out of the phone's tabs, which have room for five; the picker's "Edit categories…" still reaches it.
@@ -41,6 +42,9 @@ export type BankActions = {
   onLinkError: (message: string) => void
 }
 
+// Coin's button, when Coin is on: whether its panel is open, and what opens or closes it.
+export type CoinToggle = { open: boolean; onToggle: () => void }
+
 const actionButton =
   'flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200 disabled:opacity-60 md:gap-3 md:px-2.5 md:py-2'
 
@@ -50,8 +54,9 @@ const actionButton =
  * Labels fade with `visibility` as well as opacity so a collapsed label is gone, not just see-through.
  * Refresh and Link a bank live here too: at the foot of the column on a desktop, beside the logo on a phone.
  * They render once, since Link a bank finishes an OAuth return when it mounts.
+ * Ask Coin sits under the logo on a desktop and beside Refresh on a phone.
  */
-export function Sidebar({ bank }: { bank: BankActions | null }) {
+export function Sidebar({ bank, coin }: { bank: BankActions | null; coin: CoinToggle | null }) {
   const [collapsed, toggle] = useSidebarCollapsed()
   const { pathname } = useLocation()
   const labelHidden = collapsed ? 'md:invisible md:opacity-0' : 'md:visible md:opacity-100'
@@ -69,6 +74,22 @@ export function Sidebar({ bank }: { bank: BankActions | null }) {
         </span>
       </div>
 
+      {coin && (
+        <button
+          type="button"
+          aria-label="Ask Coin"
+          title={collapsed ? 'Ask Coin' : undefined}
+          aria-expanded={coin.open}
+          aria-controls={COIN_PANEL_ID}
+          onClick={coin.onToggle}
+          className={`${actionButton} ml-auto bg-surface ring-1 ring-line md:mb-4 md:ml-0 ${coin.open ? 'md:bg-raised' : 'md:hover:bg-raised/60'}`}
+        >
+          <span className="hidden md:block">
+            <CoinIcon />
+          </span>
+          <span className={`whitespace-nowrap transition-[opacity,visibility] duration-200 ${labelHidden}`}>Ask Coin</span>
+        </button>
+      )}
       {bank && (
         <div className="flex gap-2 md:order-2 md:mb-1 md:flex-col md:gap-0.5">
           {bank.linked && (

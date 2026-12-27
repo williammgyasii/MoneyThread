@@ -62,7 +62,7 @@ async def test_when_the_tool_ran_then_the_next_round_hears_what_the_model_asked_
     assistant, tool = again["messages"][-2:]
     assert assistant["tool_calls"][0]["function"] == {"name": "category_totals", "arguments": '{"month": "2026-11"}'}
     assert tool["tool_call_id"] == "call-1"
-    assert json.loads(tool["content"])["spent"][0]["amount"] == "214.60"
+    assert json.loads(tool["content"])["spent"][0]["amount"] == "$214.60"
 
 
 async def test_each_round_offers_the_menu_with_the_settings_model_and_room_to_think():
@@ -160,6 +160,15 @@ async def test_when_a_tool_finds_the_inputs_bad_then_the_model_is_told_why():
 
     assert events[0] == Step("Categories", None)
     assert json.loads(model.streamed[1]["messages"][-1]["content"]) == {"error": "month must be YYYY-MM"}
+
+
+async def test_when_three_pages_are_read_one_after_another_then_there_is_still_a_turn_to_answer():
+    reads: list[Words | ToolCalls | Exception] = [asks(("category_totals", '{"month": "2026-11"}'))]
+    model = FakeModel(streams=[reads, reads, reads, [Words("You can afford it.")]])
+
+    [*_, done] = await events_of(model, "Should I buy a car?")
+
+    assert isinstance(done, Done) and (done.answer.text, done.answer.outcome) == ("You can afford it.", "answered")
 
 
 async def test_when_the_model_still_asks_for_tools_after_the_last_round_then_the_answer_is_unclear():

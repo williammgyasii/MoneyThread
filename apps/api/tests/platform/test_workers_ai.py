@@ -217,6 +217,15 @@ async def test_when_the_stream_stalls_or_breaks_then_the_caller_gets_model_unava
     assert (slow["outcome"], failed["outcome"]) == ("timed_out", "failed")
 
 
+async def test_when_the_model_never_even_starts_a_stream_then_the_caller_gets_model_unavailable():
+    class SilentBinding:
+        async def run(self, model, body, *options):
+            await anyio.sleep(1)
+
+    with pytest.raises(ModelUnavailable):
+        [p async for p in WorkersAi(SilentBinding()).chat_stream("@cf/openai/gpt-oss-120b", [], tools=TOOLS, max_tokens=10, timeout_seconds=0.01)]
+
+
 async def test_when_a_stream_finishes_then_one_ai_call_line_says_its_neurons_but_no_words(capsys):
     binding = FakeAiBinding(reply=FakeReadableStream([streamed({"content": "Kofi's dinner"}, {"content": " was $40."})]))
 

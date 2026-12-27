@@ -346,7 +346,7 @@ let calendar: unknown
 let history: unknown
 let me: { email: string; bank_links_locked: boolean; coin: boolean }
 // What POST /api/coin streams back, line by line; the lines after the first wait for `coinGate`.
-let coinAnswer: { status: number; lines: unknown[] }
+let coinAnswer: { status: number; lines: unknown[]; detail?: string }
 let coinGate: Promise<void> | null
 // Holds the whole reply back, as the API does while the model picks its first page.
 let coinHeld: Promise<void> | null
@@ -462,7 +462,7 @@ function setBudgetAnswer(pathname: string, amount: string | null) {
 
 async function coinStream() {
   if (coinHeld) await coinHeld
-  if (coinAnswer.status !== 200) return json({ detail: "Coin isn't answering right now" }, coinAnswer.status)
+  if (coinAnswer.status !== 200) return json({ detail: coinAnswer.detail ?? "Coin isn't answering right now" }, coinAnswer.status)
   const [first, ...rest] = coinAnswer.lines.map((line) => new TextEncoder().encode(`data: ${JSON.stringify(line)}\n\n`))
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -3867,6 +3867,18 @@ describe('Coin', () => {
     expect(within(coin()).getByRole('textbox', { name: 'Ask Coin' })).toHaveValue(question)
     expect(within(coin()).queryByText(question, { ignore: 'textarea' })).not.toBeInTheDocument()
     expect(within(coin()).getByRole('button', { name: 'What did I spend the most on this month?' })).toBeInTheDocument()
+  })
+
+  it("WHEN he has used up the day's questions THEN it says Coin is back tomorrow, and his question goes back in the box", async () => {
+    coinAnswer = { status: 429, lines: [], detail: "That's today's 50 questions. Coin is back tomorrow." }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask(question)
+
+    expect(await within(coin()).findByRole('alert')).toHaveTextContent("That's today's 50 questions. Coin is back tomorrow.")
+    expect(within(coin()).getByRole('textbox', { name: 'Ask Coin' })).toHaveValue(question)
   })
 
   it('WHEN the answer is cut off halfway THEN what came stays and it says it was cut off', async () => {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useLocation } from 'react-router'
 import { localDay } from '@/lib/dates'
-import type { Answer, ToolUse } from './schemas'
+import { refusalSchema, type Answer, type ToolUse } from './schemas'
 import { readEvents } from './stream'
 
 export type Turn = {
@@ -66,7 +66,8 @@ export function useCoin() {
         }),
       )
       if (!response.ok || !response.body) {
-        notAnswered(words)
+        // The day's questions are used up: the API says how many that is.
+        notAnswered(words, response.status === 429 ? refusalSchema.parse(await response.json()).detail : NOT_ANSWERING)
         return
       }
       await listen(response.body)
@@ -78,10 +79,10 @@ export function useCoin() {
   }
 
   // Nothing was said yet, so the question comes back down to the box to send again.
-  function notAnswered(question: string) {
+  function notAnswered(question: string, why = NOT_ANSWERING) {
     setTurns((all) => all.slice(0, -1))
     setDraft(question)
-    setProblem(NOT_ANSWERING)
+    setProblem(why)
   }
 
   function startOver() {

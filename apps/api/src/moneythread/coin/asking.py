@@ -11,8 +11,8 @@ from moneythread.coin.tools.menu import TOOLS
 from moneythread.coin.tools.tool import BadInput, Tool, ToolContext, month_of, schema
 from moneythread.platform.chat_stream import ToolCalls
 
-# Model turns per question: enough to read two pages and answer, short enough to bound the wait and the cost.
-MAX_ROUNDS = 3
+# Model turns per question: enough to read three pages and answer, short enough to bound the wait and the cost.
+MAX_ROUNDS = 4
 # gpt-oss thinks before it writes, and the thinking counts against this; its default of 256 cuts answers off.
 MAX_TOKENS = 4000
 

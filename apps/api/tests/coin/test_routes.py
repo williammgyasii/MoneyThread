@@ -26,14 +26,14 @@ def settings(*, on: bool) -> Settings:
     return Settings(
         plaid_client_id=None, plaid_secret=None, plaid_environment="sandbox", plaid_redirect_uri=None, token_key=None,
         access_team_domain=None, access_audience=None, dev_user_email=WILLIAM.email,
-        ai_coin_enabled=on, ai_coin_model="coin-model",
+        ai_coin_enabled=on, ai_coin_model="coin-model", ai_coin_daily_questions=30,
     )
 
 
 @pytest.fixture
 def coin(monkeypatch):
     """What the route handed the loop, and the events the loop gives back."""
-    seen = {"asked": [], "events": [], "kept_up": [], "model": FakeModel()}
+    seen = {"asked": [], "events": [], "kept_up": [], "model": FakeModel(), "counted": [], "under_the_limit": True}
 
     async def ask(context, chat, model, question, **options):
         seen["asked"].append({"context": context, "chat": chat, "model": model, "question": question, **options})
@@ -45,11 +45,16 @@ def coin(monkeypatch):
     async def history_starts_on(database, user):
         return dt.date(2026, 11, 23)
 
+    async def counted(database, user, today, limit):
+        seen["counted"].append((user, today, limit))
+        return seen["under_the_limit"]
+
     async def keep_up(env, user_id):
         seen["kept_up"].append(user_id)
 
     monkeypatch.setattr(coin_routes, "ask", ask)
     monkeypatch.setattr(coin_routes, "history_starts_on", history_starts_on)
+    monkeypatch.setattr(coin_routes, "counted", counted)
     monkeypatch.setattr(coin_routes, "coin_chat", lambda env, settings: seen["model"])
     monkeypatch.setattr(coin_routes, "meaning_tools", lambda env, settings: None)
     monkeypatch.setattr(meaning_routes, "keep_up", keep_up)
@@ -136,6 +141,33 @@ def test_when_the_model_fails_halfway_then_what_was_said_stays_and_an_error_line
 
     assert response.status_code == 200
     assert lines(response) == [{"type": "text", "text": "You spent "}, {"type": "error", "message": "cut_off"}]
+
+
+def test_when_he_asks_then_the_question_counts_toward_his_own_day(coin):
+    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+
+    client().post("/api/coin", json=QUESTION)
+
+    assert coin["counted"] == [(WILLIAM, dt.date(2026, 12, 12), 30)]
+
+
+def test_when_the_day_is_used_up_then_he_is_refused_and_no_model_is_asked(coin):
+    coin["under_the_limit"] = False
+
+    response = client().post("/api/coin", json=QUESTION)
+
+    assert response.status_code == 429
+    assert response.json() == {"detail": "That's today's 30 questions. Coin is back tomorrow."}
+    assert coin["asked"] == []
+
+
+def test_when_the_question_never_reaches_coin_then_it_does_not_count(coin, monkeypatch):
+    client(on=False).post("/api/coin", json=QUESTION)
+    client().post("/api/coin", json={"question": " "})
+    monkeypatch.setattr(coin_routes, "coin_chat", lambda env, settings: None)
+    client().post("/api/coin", json=QUESTION)
+
+    assert coin["counted"] == []
 
 
 @pytest.mark.parametrize("question", ["", " ", "x" * 501])

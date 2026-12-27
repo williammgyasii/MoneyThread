@@ -48,7 +48,7 @@ apps/api/src/moneythread/
     │   ├── find_by_meaning.py (group 3)
     │   └── page_rows.py       (group 3) the rows and their money in/out for the page's filters
     ├── asking.py              the use case: ask(...) -> events, ending in an Answer
-    ├── asks_store.py          (group 5) today's question count
+    ├── asks_store.py          (group 5) count_question: one more on his day, or False at the limit
     └── routes.py              POST /api/coin
 
 apps/api/tests/coin/           test_conversation, test_page, test_tools, test_asking, test_routes
@@ -78,7 +78,7 @@ page's filters must mean the same thing to Coin as to the Transactions table, so
 | Page | `coin/page.py` | `Page(path: str, months: tuple[date, ...], transactions: TransactionQuery \| None, category_id: UUID \| None)`; `read_page(path, params, today) -> Page \| None`; `None` for an address it can't read |
 | Tool | `coin/tools/menu.py` | `Tool(name, description, inputs: dict, run: async (context, arguments) -> list[dict])`; `TOOLS`; `schema(tool) -> dict` (the OpenAI shape) |
 | Policy (pure) | `coin/conversation.py` | `opening(question, page, today) -> list[dict]`; `tool_calls(reply) -> list[ToolCall]`; `ToolCall(id, name, arguments: dict \| None)`, `None` when the inputs aren't valid JSON |
-| Use case | `coin/asking.py` | `ask(database, user, model, question, page, today) -> AsyncIterator[Event]`; at most 3 tool rounds |
+| Use case | `coin/asking.py` | `ask(database, user, model, question, page, today) -> AsyncIterator[Event]`; at most 4 model turns (three pages read, then the answer) |
 | Events | `coin/models.py` | `Step(tool, month)` while a tool runs · `Text(piece)` as the answer is written · `Done(answer: Answer)` |
 | Answer | `coin/models.py` | `Answer(text, used: list[ToolUse], from_page: list[str], outcome: "answered" \| "cant_answer" \| "unclear")`; `ToolUse(page, month)` |
 | Route | `coin/routes.py` | `POST /api/coin` `{"question", "page": {"path", "params"}, "today"}` → server-sent events, one `data:` line per `Step`, `Text` or `Done`; 404 when off, 429 at the cap, 503 when the model is down before anything was sent |
@@ -115,8 +115,11 @@ page's filters as plain words; never account numbers, tokens or raw bank rows.
 ## Decisions for William
 
 1. ~~Streaming~~: decided after the spike, every call streams (proposal, Decisions taken).
-2. **Daily cap.** (Recommended) **Our own count**: a table `coin_questions(user_id, asked_at)`, no question text
-   kept, one insert and one count per question. The AI Gateway's rate limit now works with the binding (find-by-meaning
+2. **Daily cap.** Built 12-27: **our own count**, a table `coin_questions(user_id, day, asked)`, no question text
+   kept. One statement adds one if the day is under the limit (`INSERT … ON CONFLICT DO UPDATE … WHERE`); Postgres
+   locks the row while it checks, so questions sent together can't pass it. (Was: a row per question, then a count,
+   where two at once could both see 49.) A question counts when it's asked, even if the model then fails: it may
+   have cost already. The day is his own date, as the browser sends it. The AI Gateway's rate limit now works with the binding (find-by-meaning
    uses it), but it limits every model call, embeddings included, not questions.
 3. **Answer format.** Decided by William after trying it (12-12): the answer in a sentence with its total in bold,
    then up to six "- " lines, then one line on what stands out from the tools' numbers. The model may write only
@@ -127,6 +130,18 @@ page's filters as plain words; never account numbers, tokens or raw bank rows.
    page in its own words, is a second meaning of the same filters that can drift.
 5. **Playwright.** The browser spec runs on the real model (a few neurons a run) and checks the answer holds the
    page's number. A model can word it differently, so the spec checks the number, not the sentence.
+
+## Eval scores (prod-copy, `scripts/coin_eval.py`)
+
+| Run, 2026-12-27 | Score | What changed before it |
+|---|---|---|
+| 1 | 20 of 20 | First version: too easy, it didn't look for made-up amounts or a refused "Should I buy a car?" |
+| 2 | 23 of 23 | Stricter test; `received_less_spent`, four turns, amounts digit for digit |
+| 3 | 22 of 23 | Same code: one made-up amount in a car answer |
+| 4 | 23 of 23 | Amounts reach the model written out; the closing sentence has no amounts |
+
+A model varies from run to run, so one full score isn't a promise. Nothing in code checks an answer's amounts yet: the
+rule "never makes up a number" rests on the instructions and this test.
 
 ## Risks / Trade-offs
 

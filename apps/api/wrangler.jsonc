@@ -61,7 +61,9 @@
         "VECTORIZE_INDEX": "moneythread-transactions-local",
         "AI_GATEWAY": "moneythread-local",
         // Coin, on the laptop only until its release (openspec/changes/coin/prod-plan.md).
-        "AI_COIN_ENABLED": "1"
+        "AI_COIN_ENABLED": "1",
+        // Test runs ask many; prod keeps the default of 50 a day.
+        "AI_COIN_DAILY_QUESTIONS": "500"
       }
     },
     // Local development on a copy of prod (Neon branch prod-copy): real banks, Plaid production. Never deployed.
@@ -82,7 +84,9 @@
         "VECTORIZE_INDEX": "moneythread-transactions-local",
         "AI_GATEWAY": "moneythread-local",
         // Coin, on the laptop only until its release (openspec/changes/coin/prod-plan.md).
-        "AI_COIN_ENABLED": "1"
+        "AI_COIN_ENABLED": "1",
+        // Test runs ask many; prod keeps the default of 50 a day.
+        "AI_COIN_DAILY_QUESTIONS": "500"
       }
     }
   }

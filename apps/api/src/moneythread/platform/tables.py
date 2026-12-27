@@ -267,6 +267,15 @@ transaction_embeddings = Table(
     _timestamp("embedded_at"),
 )
 
+# How many questions he asked Coin on his own calendar day; the words are never stored.
+coin_questions = Table(
+    "coin_questions",
+    metadata,
+    Column("user_id", UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("day", Date, primary_key=True),
+    Column("asked", Integer, nullable=False),
+)
+
 # The reader's categories, each under a type (income, expense or transfer); `position` orders them within it.
 categories = Table(
     "categories",

@@ -74,3 +74,28 @@ What he saw, each **fixed** and re-run: `npm run test:e2e:coin`, 17 passed, 1 sk
   (reset 00:00 UTC) and local runs count; the session's log, cut off at 1 MB, already shows 9,159 since then.
   Today's usage not yet read (waiting on William to OK the analytics query). Also to fix: a model that hangs
   should end in Coin's own 20 s timeout and a clean message, not a Worker the runtime kills (group 5, 5.x).
+
+## Group 5, 2026-12-27
+
+- WHEN the day's limit is reached THEN the next question is refused (429, 0.4 s, no model call) and the count stays.
+  **Pass** on prod-copy, on a made-up day set one short of the limit and removed after.
+- WHEN a model never answers, opens a stream and sends nothing, or stops halfway THEN Coin's own timeout ends it: 503,
+  503, and "cut off". **Pass** in a throwaway Worker on the real Workers runtime (a 3 s limit, a fake model).
+- WHEN he leaves while Coin is answering THEN the runtime logs "your Worker's code had hung". **Explained**: the rest
+  of the answer has no reader. Leaving mid-answer reproduced it in 4 of 5 tries; staying to the end never did, nor did
+  225 page reads with 53 of them abandoned. The next page read took 0.4 to 1.0 s, so nothing stays stuck.
+- Free neurons: about 42,500 used in this session and every call was answered, so passing the free 10,000 a day is
+  billed, not refused. The four failures of 12-13 did not come back; what caused those is still not proven.
+
+## Group 6, 2026-12-27
+
+`scripts/coin_eval.py`; scores in `design.md`. What it found, each **fixed**:
+
+- WHEN he asks "Should I buy a car?" THEN Coin refused it 3 of 3 times. Now it reads budget, bills and the month.
+- WHEN an answer compares amounts THEN Coin sometimes subtracted or rounded them itself ("over $3k").
+- WHEN no income has a budget THEN Coin said no income was recorded: the budget tool gave a total of $0.
+- WHEN Coin copied a total THEN it could leave out the comma, which failed the phone's breakdown test once. Amounts now
+  reach the model already written out.
+
+Final runs on the finished code: `npm run test:e2e:coin` 25 passed, 1 skipped, 2.8 min; the watch run 13 passed, 1.9
+min; API 932 passed, then the areas changed while it ran again, 207 passed; web 396 passed.

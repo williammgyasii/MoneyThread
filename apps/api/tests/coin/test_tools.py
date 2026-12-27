@@ -64,6 +64,7 @@ async def test_when_a_months_totals_are_asked_for_then_each_kind_comes_with_the_
         },
         "received": {"total": "2400.00", "categories": [{"category": "Paycheck", "amount": "2400.00", "rows": 2}]},
         "moved": {"total": "-500.00", "categories": [{"category": "Savings", "amount": "-500.00", "rows": 1}]},
+        "received_less_spent": "2037.20",
     }
 
 
@@ -132,15 +133,29 @@ async def test_when_a_months_budget_is_asked_for_then_each_budget_comes_with_the
     assert december_budget == [(READER, dt.date(2026, 12, 1), TODAY)]
     assert result == {
         "month": "2026-12",
-        "spending": {"budgeted": "350.00", "spent": "323.46", "left": "26.54"},
-        "income": {"budgeted": "5000.00", "received": "4859.95", "still_to_come": "140.05"},
+        "spending": {"budgeted": "350.00", "spent_in_budgeted_categories": "323.46", "left": "26.54"},
+        "income": {"budgeted": "5000.00", "received_in_budgeted_categories": "4859.95", "still_to_come": "140.05"},
         "budgets": [
             {"category": "Eating out", "kind": "spending", "budget": "250.00", "so_far": "186.10", "left": "63.90", "standing": "on pace to go over"},
             {"category": "Groceries", "kind": "spending", "budget": "100.00", "so_far": "137.36", "left": "-37.36", "standing": "over budget"},
             {"category": "Paycheck", "kind": "income", "budget": "5000.00", "so_far": "4859.95", "left": "140.05", "standing": "not all in yet"},
         ],
         "spent_without_a_budget": [{"category": "Shopping", "spent": "186.89"}],
+        "received_without_a_budget": [{"category": "Other income", "received": "35.53"}],
     }
+
+
+async def test_when_no_income_has_a_budget_then_the_tool_gives_what_came_in_and_no_income_total_of_zero(december_budget, monkeypatch):
+    async def load_budget(database, user, month, today):
+        nothing = TypeTotals(Decimal("0"), Decimal("0"), Decimal("0"))
+        return BudgetSheet(month=month, budgeted=[], not_budgeted=[Unbudgeted(PAY, Decimal("4859.95"), None)], expense=nothing, income=nothing)
+
+    monkeypatch.setattr(budget, "load_budget", load_budget)
+
+    result = await budget.TOOL.run(a_context(), {"month": "2026-12"})
+
+    assert result["received_without_a_budget"] == [{"category": "Paycheck", "received": "4859.95"}]
+    assert (result["income"], result["spending"]) == ("no budgets set", "no budgets set")
 
 
 async def test_when_the_budget_month_has_not_started_then_the_tool_says_so_instead_of_reading_it(december_budget):

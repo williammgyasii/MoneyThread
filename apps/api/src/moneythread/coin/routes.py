@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from moneythread.categories.listing import load_categories
+from moneythread.coin import asks_store
 from moneythread.coin.asking import ask
 from moneythread.coin.models import Done, Event, Step, Text
 from moneythread.coin.page import Page, page_words, read_page
@@ -63,6 +64,10 @@ async def history_starts_on(database: Database, user: User) -> dt.date | None:
     return await database.run(lambda connection: users_store.history_starts_on(connection, user.id))
 
 
+async def counted(database: Database, user: User, today: dt.date, limit: int) -> bool:
+    return await database.run(lambda connection: asks_store.count_question(connection, user.id, today, limit))
+
+
 @router.post("/coin")
 async def post_coin(
     body: Question,
@@ -71,7 +76,8 @@ async def post_coin(
     user: User = Depends(get_current_user),
     database: Database = Depends(get_database),
 ) -> StreamingResponse:
-    """The answer as it's written, one `data:` line per event (Server-Sent Events); 404 when Coin is off."""
+    """The answer as it's written, one `data:` line per event (Server-Sent Events); 404 when Coin is off, 429
+    once the day's questions are used up. A question counts when it's asked: a model that fails may have cost already."""
     if not settings.ai_coin_enabled:
         raise HTTPException(404, "Not Found")
     env = request.scope.get("env")
@@ -79,6 +85,8 @@ async def post_coin(
     if chat is None:
         raise HTTPException(503, "Coin isn't answering right now")
     today = reader_today(body.today)
+    if not await counted(database, user, today, settings.ai_coin_daily_questions):
+        raise HTTPException(429, f"That's today's {settings.ai_coin_daily_questions} questions. Coin is back tomorrow.")
     page = read_page(body.page.path, body.page.params, today) if body.page else None
     context = ToolContext(
         database=database,

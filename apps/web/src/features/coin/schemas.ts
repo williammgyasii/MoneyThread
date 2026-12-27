@@ -22,6 +22,9 @@ export const coinEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('error'), message: z.string() }),
 ])
 
+// Why the API wouldn't take a question, in words for him.
+export const refusalSchema = z.object({ detail: z.string() })
+
 export type Answer = z.infer<typeof answerSchema>
 export type ToolUse = z.infer<typeof toolUseSchema>
 export type CoinEvent = z.infer<typeof coinEventSchema>

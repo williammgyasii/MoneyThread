@@ -29,6 +29,8 @@ class Settings:
     # Coin, the assistant: answers questions from the pages' own numbers.
     ai_coin_enabled: bool = False
     ai_coin_model: str = "@cf/openai/gpt-oss-120b"
+    # Each question is a few billed model calls; this bounds a day's cost.
+    ai_coin_daily_questions: int = 50
 
 
 def _read(env, name: str) -> str | None:
@@ -54,6 +56,7 @@ def settings_from_env(env) -> Settings:
         ai_gateway=_read(env, "AI_GATEWAY"),
         ai_coin_enabled=_read(env, "AI_COIN_ENABLED") == "1",
         ai_coin_model=_read(env, "AI_COIN_MODEL") or "@cf/openai/gpt-oss-120b",
+        ai_coin_daily_questions=int(_read(env, "AI_COIN_DAILY_QUESTIONS") or 50),
     )
 
 

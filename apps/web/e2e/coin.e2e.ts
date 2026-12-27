@@ -114,6 +114,17 @@ test('WHEN Coin is not answering THEN it says so and his question goes back in t
   await expect(coin(page).getByRole('button', { name: 'What did I spend the most on this month?' })).toBeVisible()
 })
 
+test("WHEN the day's questions are used up THEN it says Coin is back tomorrow and his question goes back in the box", async ({ page }) => {
+  await page.route('**/api/coin', (route) => route.fulfill({ status: 429, contentType: 'application/json', body: '{"detail":"That\'s today\'s 50 questions. Coin is back tomorrow."}' }))
+  await page.goto('/transactions')
+  await openCoin(page)
+
+  await ask(page, QUESTION)
+
+  await expect(coin(page).getByRole('alert')).toHaveText("That's today's 50 questions. Coin is back tomorrow.")
+  await expect(coin(page).getByRole('textbox', { name: 'Ask Coin' })).toHaveValue(QUESTION)
+})
+
 test('WHEN he presses Enter THEN his question shows at once and Coin shows it is thinking, then the answer comes', async ({ page }) => {
   await page.goto('/transactions')
   await openCoin(page)

@@ -28,14 +28,22 @@ async def run(context: ToolContext, arguments: dict) -> dict:
             ],
         }
 
-    return {"month": f"{month:%Y-%m}", "spent": kind("expense", -1), "received": kind("income", 1), "moved": kind("transfer", 1)}
+    return {
+        "month": f"{month:%Y-%m}",
+        "spent": kind("expense", -1),
+        "received": kind("income", 1),
+        "moved": kind("transfer", 1),
+        # Worked out here because the model would otherwise subtract the two itself. Spending is negative.
+        "received_less_spent": money(total_of(totals, "income") + total_of(totals, "expense")),
+    }
 
 
 TOOL = Tool(
     name="category_totals",
     description=(
         "One calendar month as the Categories page shows it: the total spent and each expense category, the total "
-        "received and each income category, and the total moved between his own accounts and each transfer category."
+        "received and each income category, and the total moved between his own accounts and each transfer category. "
+        "received_less_spent is what was left after spending (negative when more was spent), moves left out."
     ),
     page="Categories",
     run=run,

@@ -104,24 +104,30 @@ job. Groups 5 and 6 pick up after it.
 - [x] 5.6 The stream breaks halfway → the panel keeps what arrived and says it was cut off
 - [x] 5.7 The footnote on every answered answer, added by the API (not on "I can only answer questions about
       your money", where "from your own pages" would be untrue)
-- [ ] 5.8 Daily cap (decision 2): migration 0018 `coin_questions`; the 51st question → 429 and the panel says when
-      it's back
-- [ ] 5.11 A model that hangs (12-13: four local requests killed by the Workers runtime as "hung") ends in Coin's
+- [x] 5.8 Daily cap (decision 2): migration 0018 `coin_questions`; the 51st question → 429 and the panel says when
+      it's back (`AI_COIN_DAILY_QUESTIONS`, 50 unless set; 500 on the laptop, where test runs ask many)
+- [x] 5.11 A model that hangs (12-13: four local requests killed by the Workers runtime as "hung") ends in Coin's
       own timeout and a clean "isn't answering" or "cut off", never a request the runtime cancels; find first
       whether the 20 s timeout covers the wait that hung, and whether the day's 10,000 free neurons ran out
+      (12-27: the timeout covers every wait on the model; "hung" is him leaving mid-answer. `browser-findings.md`)
+- [x] 5.12 (found by 6.1) No amount the model worked out itself: `category_totals` gives `received_less_spent`; the
+      instructions want every dollar amount digit for digit from a tool
+- [x] 5.13 (found by 6.1) `budget` gives what came in without a budget, and says "no budgets set" rather than $0
+- [x] 5.14 (found by 6.1) "Should I buy a car?" is answered from his budget, bills and month (it was refused); a
+      question gets four model turns, so three pages can be read before the answer
 - [x] 5.9 Switch off → `POST /api/coin` 404, no button, no panel (`/api/me` says `coin`)
 - [x] 5.10 Playwright: the cap and the off switch, by overriding the API's answer in the browser
 
 ## 6. The eval
 
-- [ ] 6.1 `scripts/coin_eval.py`: the proposal's questions, with and without a page, against the local API, scoring
+- [x] 6.1 `scripts/coin_eval.py`: the proposal's questions, with and without a page, against the local API, scoring
       the tool, the month and the number. Also: "Uber" vs Uber Eats (which one the answer counts); "$0.00 over
       budget" wording; asking the same question several times (the phone run once missed its 45 s, 12-13); a
       follow-up naming no month ("What about Groceries?") after a November answer on a December page: the month
       of the talk or the page's (William to pick)
-- [ ] 6.2 Run it once on prod-copy; record the score in `design.md`
+- [x] 6.2 Run it once on prod-copy; record the score in `design.md`
 
 ## Ship
 
-- [ ] 7.1 Full API suite, pyright, web tests, tsc, oxlint, build; the whole Playwright spec, then the watch run
-- [ ] 7.2 `prod-plan.md`: the binding, `AI_COIN_ENABLED` off on prod, migration 0018; `browser-findings.md` per group
+- [x] 7.1 Full API suite, pyright, web tests, tsc, oxlint, build; the whole Playwright spec, then the watch run
+- [x] 7.2 `prod-plan.md`: the binding, `AI_COIN_ENABLED` off on prod, migration 0018; `browser-findings.md` per group

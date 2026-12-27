@@ -2,10 +2,15 @@
 
 import datetime as dt
 import json
+import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 from moneythread.coin import instructions
 from moneythread.platform.chat_stream import ToolCalls
+
+# How the API writes money (platform.money_json): two decimals, no sign but minus.
+_MONEY = re.compile(r"^-?\d+\.\d\d$")
 
 
 @dataclass(frozen=True)
@@ -57,4 +62,16 @@ def assistant_message(words: str, calls: list[ToolCall]) -> dict:
 
 
 def tool_message(call: ToolCall, result: dict) -> dict:
-    return {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
+    return {"role": "tool", "tool_call_id": call.id, "content": json.dumps(_written_out(result))}
+
+
+def _written_out(value):
+    """1234.56 as $1,234.56: the model copies amounts as it gets them, so they come the way an answer writes them."""
+    if isinstance(value, dict):
+        return {key: _written_out(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_written_out(item) for item in value]
+    if isinstance(value, str) and _MONEY.match(value):
+        amount = Decimal(value)
+        return f"{'-' if amount < 0 else ''}${abs(amount):,.2f}"
+    return value

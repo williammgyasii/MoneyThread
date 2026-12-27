@@ -46,5 +46,10 @@ def test_when_nothing_says_otherwise_then_coin_is_off_and_uses_gpt_oss_120b():
     assert (settings.ai_coin_enabled, settings.ai_coin_model) == (False, "@cf/openai/gpt-oss-120b")
 
 
+def test_when_a_daily_limit_is_set_then_coin_uses_it_and_otherwise_it_is_50():
+    assert settings_from_env(SimpleNamespace(AI_COIN_DAILY_QUESTIONS="500")).ai_coin_daily_questions == 500
+    assert settings_from_env(SimpleNamespace()).ai_coin_daily_questions == 50
+
+
 def test_when_the_switch_holds_anything_but_1_then_search_by_meaning_is_off():
     assert settings_from_env(SimpleNamespace(AI_SEARCH_ENABLED="yes")).ai_search_enabled is False

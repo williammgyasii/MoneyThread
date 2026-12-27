@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 
 import pytest
 
@@ -25,8 +26,10 @@ def test_when_a_question_opens_then_coin_answers_first_then_breaks_it_down_with_
     assert 'a short list of up to six lines, each starting with "- "' in system["content"]
     assert "Use a total a tool gives; never add lines up yourself" in system["content"]
     assert "No headings, tables, links or other Markdown" in system["content"]
-    assert "never a share, percentage or difference you would have to work out" in system["content"]
+    assert "Every dollar amount you write must be in a tool's result, digit for digit" in system["content"]
+    assert "End with at most one sentence on what stands out, in words only, with no amounts" in system["content"]
     assert "one to three" not in system["content"]
+    assert "whether the reader can afford it and how they are doing are questions about their money" in system["content"]
 
 
 def test_when_the_page_is_described_then_coin_is_told_to_use_it_only_for_what_the_question_leaves_out():
@@ -83,4 +86,14 @@ def test_when_tools_ran_then_the_model_is_told_what_it_asked_for_and_what_each_r
         "role": "tool",
         "tool_call_id": "call-1",
         "content": '{"month": "2026-11", "categories": []}',
+    }
+
+
+def test_when_a_tools_result_goes_to_the_model_then_its_amounts_are_written_as_the_answer_should_write_them():
+    result = {"month": "2026-11", "total": "1234.56", "rows": 9, "lines": [{"name": "Rent", "left": "-1037.36", "due": "2026-12-01"}], "none": None}
+
+    message = tool_message(ToolCall("call-1", "budget", {}), result)
+
+    assert json.loads(message["content"]) == {
+        "month": "2026-11", "total": "$1,234.56", "rows": 9, "lines": [{"name": "Rent", "left": "-$1,037.36", "due": "2026-12-01"}], "none": None,
     }

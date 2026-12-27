@@ -21,9 +21,9 @@ Plaid Link in update mode. Refresh no longer fails as a whole when one bank is r
 ## Checks after
 
 - [x] Smoke check passes (12-12, Worker 4b1bd805).
-- [ ] Refresh answers 200 on prod even while Lafayette is refused (Workers Logs: no 5xx on `POST /api/bank-links/sync`).
-- [ ] The first Refresh marks Lafayette: `select count(*) from bank_links where login_needed_at is not null` → 1.
-- [ ] After William reconnects it and refreshes: the same count → 0, and its `last_synced_at` is today.
+- [x] Refresh answers 200 on prod even while Lafayette is refused (Workers Logs: no 5xx on `POST /api/bank-links/sync`).
+- [x] The first Refresh marks Lafayette: `select count(*) from bank_links where login_needed_at is not null` → 1.
+- [x] After William reconnects it and refreshes: the same count → 0, and its `last_synced_at` is today.
 
 ## Rollback
 

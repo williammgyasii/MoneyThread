@@ -125,6 +125,8 @@ recurring_streams = Table(
     Column("direction", Text, nullable=False),
     Column("description", Text, nullable=False),
     Column("merchant_name", Text),
+    # Who sends or takes the money, cleaned from the description (payers.cleaning).
+    Column("payer_key", Text),
     Column("frequency", Text, nullable=False),
     # Money in is positive, money out is negative, like transactions.
     Column("average_amount", MONEY, nullable=False),
@@ -151,6 +153,38 @@ recurring_answers = Table(
     # Not recurring because he stopped it, as against never recurring.
     Column("cancelled", Boolean, nullable=False, server_default=false()),
     _timestamp("answered_at"),
+)
+
+# His answer to "are these the same payer?", by the cleaned key; one per key. Yes shows every row and stream with
+# the key by the key.
+payer_answers = Table(
+    "payer_answers",
+    metadata,
+    Column("user_id", UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("payer_key", Text, primary_key=True),
+    Column("same", Boolean, nullable=False),
+    _timestamp("answered_at"),
+)
+
+# What he said is recurring, by name and direction; its payments are worked out from his rows when read.
+recurring_marks = Table(
+    "recurring_marks",
+    metadata,
+    _id(),
+    _owner("user_id", "users"),
+    # payers.naming.match_name of the row he marked.
+    Column("match_name", Text, nullable=False),
+    Column("direction", Text, nullable=False),
+    Column("frequency", Text, nullable=False),
+    # The marked row's day and amount: the first payment.
+    Column("started_on", Date, nullable=False),
+    Column("started_amount", MONEY, nullable=False),
+    # What it's for, in his words.
+    Column("purpose", Text, CheckConstraint("char_length(purpose) <= 500", name="ck_recurring_marks_purpose_length")),
+    Column("stopped", Boolean, nullable=False, server_default=false()),
+    Column("cancelled", Boolean, nullable=False, server_default=false()),
+    _timestamp("marked_at"),
+    UniqueConstraint("user_id", "match_name", "direction", name="uq_recurring_marks_name"),
 )
 
 # The payments Plaid counted in a stream, by Plaid's transaction id; replaced with the streams at each sync.
@@ -180,6 +214,8 @@ transactions = Table(
     Column("authorized_date", Date),
     Column("name", Text, nullable=False),
     Column("merchant_name", Text),
+    # Who sent or took the money, cleaned from the bank's text (payers.cleaning); written with the row.
+    Column("payer_key", Text),
     # Money in is positive, money out is negative (Plaid's sign, flipped on the way in).
     Column("amount", MONEY, nullable=False),
     Column("iso_currency_code", Text),

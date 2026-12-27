@@ -88,6 +88,7 @@ export function RecurringDay({ label, due, streams, named, color, onClose }: Pro
                     {item.state && <span className={`${DUE_STATE[item.state].tag} ml-1`}>{DUE_STATE[item.state].word}</span>}
                   </span>
                   <span className={rowSub}>{detailsFor(item, stream)}</span>
+                  {stream?.purpose && <span className={rowSub}>{stream.purpose}</span>}
                 </span>
                 {item.amount !== null && (
                   <span className={`${Number(item.amount) > 0 ? moneyIn : money} shrink-0`}>{formatAmount(item.amount, 'USD')}</span>

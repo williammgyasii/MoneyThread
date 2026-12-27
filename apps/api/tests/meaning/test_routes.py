@@ -20,7 +20,7 @@ WILLIAM = User(id=uuid.uuid4(), email="william@example.com")
 UBER = TransactionView(
     id=uuid.uuid4(), account_id=uuid.uuid4(), account_name="Checking", account_mask="1111", bank_link_id=uuid.uuid4(),
     institution_name="SoFi", bank_has_logo=False, bank_primary_color=None, date=dt.date(2026, 12, 3),
-    authorized_date=None, name="UBER *TRIP", merchant_name="Uber", amount=Decimal("-26.94"), iso_currency_code="USD",
+    authorized_date=None, name="UBER *TRIP", merchant_name="Uber", shown_name="Uber", amount=Decimal("-26.94"), iso_currency_code="USD",
     category=None, category_detailed=None, pending=False, logo_url=None, payment_channel="online",
     balance_after=None, first_seen_at=None, datetime=None, authorized_datetime=None, filed=None, category_set_by=None, rule_clash=None,
 )

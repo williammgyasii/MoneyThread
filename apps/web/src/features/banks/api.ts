@@ -10,8 +10,8 @@ import {
   type Refreshed,
 } from './schemas'
 
-// Linking, refreshing and unlinking change everything a bank feeds: its ledger, bills and recurring money.
-const BANK_DATA = ['Ledger', 'Transactions', 'Liabilities', 'Recurring', 'Dashboard', 'Insights'] as const
+// Linking, refreshing and unlinking change everything a bank feeds: its ledger, bills, recurring money and payers.
+const BANK_DATA = ['Ledger', 'Transactions', 'Liabilities', 'Recurring', 'Dashboard', 'Insights', 'Payers'] as const
 
 export const banksApi = baseApi.injectEndpoints({
   endpoints: (build) => ({

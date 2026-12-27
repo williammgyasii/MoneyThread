@@ -1,7 +1,8 @@
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 
 from moneythread.deps import get_current_user, get_database
 from moneythread.planning import liabilities, recurring
@@ -24,6 +25,34 @@ async def get_liabilities(user: User = Depends(get_current_user), database: Data
 async def get_recurring(user: User = Depends(get_current_user), database: Database = Depends(get_database)) -> dict:
     """Money that comes in and goes out on a schedule, with what it adds up to per month."""
     return recurring_json(await recurring.load_recurring(database, user))
+
+
+class RecurringMark(BaseModel):
+    transaction_id: UUID
+    frequency: Literal["WEEKLY", "BIWEEKLY", "SEMI_MONTHLY", "MONTHLY", "ANNUALLY"]
+    # What it's for, in his words.
+    purpose: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
+
+
+@router.post("/recurring", status_code=201)
+async def post_recurring(
+    body: RecurringMark, user: User = Depends(get_current_user), database: Database = Depends(get_database)
+) -> dict:
+    """He says a transaction repeats; the same name again changes how often and what it's for."""
+    mark_id = await recurring.mark(database, user, body.transaction_id, body.frequency, body.purpose or None)
+    if mark_id is None:
+        raise HTTPException(status_code=404, detail="No such transaction.")
+    return {"id": str(mark_id)}
+
+
+@router.delete("/recurring/{mark_id}", status_code=204)
+async def delete_recurring(
+    mark_id: UUID, user: User = Depends(get_current_user), database: Database = Depends(get_database)
+) -> Response:
+    """Takes back a mark he made; Plaid's own streams can only be answered."""
+    if not await recurring.unmark(database, user, mark_id):
+        raise HTTPException(status_code=404, detail="No such mark.")
+    return Response(status_code=204)
 
 
 class RecurringAnswer(BaseModel):
@@ -74,6 +103,7 @@ def _stream_json(stream: RecurringStreamView) -> dict:
         "direction": stream.direction,
         "description": stream.description,
         "merchant_name": stream.merchant_name,
+        "shown_name": stream.shown_name,
         "frequency": stream.frequency,
         "average_amount": money(stream.average_amount),
         "monthly_amount": money(stream.monthly_amount),
@@ -84,4 +114,6 @@ def _stream_json(stream: RecurringStreamView) -> dict:
         "ask": stream.ask,
         "cancelled": stream.cancelled,
         "category_id": str(stream.category_id) if stream.category_id else None,
+        "yours": stream.yours,
+        "purpose": stream.purpose,
     }

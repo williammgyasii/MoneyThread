@@ -60,6 +60,20 @@ async def test_when_the_first_page_is_asked_for_then_it_is_newest_first_with_whe
     assert page.total == 5 and page.next_cursor is None
 
 
+async def test_each_row_carries_the_name_to_show_the_merchant_or_else_the_banks_text(database, new_user):
+    user = await new_user()
+    await a_bank_with(
+        database, user,
+        ("UBER 063015", "Uber", "-5.40", date(2026, 11, 30)),
+        ("PAYROLL ACME", None, "2500.00", date(2026, 11, 29)),
+        ("CORNER STORE 22", "   ", "-3.10", date(2026, 11, 28)),
+    )
+
+    page = await page_of(database, user, TransactionQuery(page_size=50))
+
+    assert [row.shown_name for row in page.transactions] == ["Uber", "PAYROLL ACME", "CORNER STORE 22"]
+
+
 async def test_when_pages_are_walked_then_every_row_comes_once_and_the_last_page_says_so(database, new_user):
     user = await new_user()
     await a_bank_with(database, user, *SHOP)

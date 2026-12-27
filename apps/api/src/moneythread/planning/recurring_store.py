@@ -3,13 +3,15 @@ import datetime as dt
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Connection, and_, delete, func, insert, select
+from sqlalchemy import Connection, and_, delete, exists, func, insert, select
 from sqlalchemy.dialects.postgresql import insert as upsert
 
 from moneythread.banks.models import RecurringStreamRecord
 from moneythread.banks.sync_store import account_ids_for_bank
+from moneythread.payers.cleaning import payer_key
+from moneythread.payers.naming import match_name, shown_name
 from moneythread.planning.models import RecurringStreamView
-from moneythread.platform.tables import accounts, bank_links, recurring_answers, recurring_stream_transactions, recurring_streams, transactions
+from moneythread.platform.tables import accounts, bank_links, recurring_answers, recurring_marks, recurring_stream_transactions, recurring_streams, transactions
 from moneythread.transactions.transactions_store import not_deleted
 
 # Plaid's word for a stream it guessed at and then stopped seeing.
@@ -28,6 +30,7 @@ def replace_for_bank(connection: Connection, bank_link_id: UUID, records: list[R
             continue
         row = asdict(record)
         row["account_id"] = account_ids[row.pop("plaid_account_id")]
+        row["payer_key"] = payer_key(record.description)
         payments[record.plaid_stream_id] = row.pop("transaction_ids")
         rows.append(row)
     if not rows:
@@ -39,8 +42,14 @@ def replace_for_bank(connection: Connection, bank_link_id: UUID, records: list[R
 
 
 def list_active_for_user(connection: Connection, user_id: UUID) -> list[RecurringStreamView]:
-    """Streams still going, each with his answer if he gave one, biggest money first; monthly_amount and ask
-    are left for the service."""
+    """Streams still going, each with his answer if he gave one; monthly_amount and ask are left for the service. One
+    with a name he marked himself is left out: his mark speaks for it."""
+    marked = exists().where(
+        recurring_marks.c.user_id == user_id,
+        recurring_marks.c.direction == recurring_streams.c.direction,
+        recurring_marks.c.match_name
+        == match_name(recurring_streams.c.merchant_name, recurring_streams.c.description, recurring_streams.c.payer_key),
+    )
     statement = (
         select(
             recurring_streams.c.id,
@@ -48,6 +57,9 @@ def list_active_for_user(connection: Connection, user_id: UUID) -> list[Recurrin
             recurring_streams.c.direction,
             recurring_streams.c.description,
             recurring_streams.c.merchant_name,
+            shown_name(
+                recurring_streams.c.merchant_name, recurring_streams.c.description, recurring_streams.c.payer_key, bank_links.c.user_id
+            ).label("shown_name"),
             recurring_streams.c.frequency,
             recurring_streams.c.average_amount,
             recurring_streams.c.iso_currency_code,
@@ -69,8 +81,8 @@ def list_active_for_user(connection: Connection, user_id: UUID) -> list[Recurrin
             bank_links.c.user_id == user_id,
             recurring_streams.c.is_active.is_(True),
             recurring_streams.c.status != TOMBSTONED,
+            ~marked,
         )
-        .order_by(recurring_streams.c.direction, func.abs(recurring_streams.c.average_amount).desc(), recurring_streams.c.id)
     )
     return [
         RecurringStreamView(**row._mapping, monthly_amount=None) for row in connection.execute(statement)

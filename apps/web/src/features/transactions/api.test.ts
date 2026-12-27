@@ -10,6 +10,7 @@ const uber = {
   authorized_date: null,
   name: 'Uber 063015 SF**POOL**',
   merchant_name: 'Uber',
+  shown_name: 'Uber',
   amount: '-5.40',
   iso_currency_code: 'USD',
   category: {
@@ -116,7 +117,7 @@ describe('similar rows are asked for with the table’s search and filters', () 
   })
 
   it('WHEN the answer has the agreed shape THEN its rows come back in the order given', async () => {
-    const lyft = { ...uber, id: 't-2', merchant_name: 'Lyft' }
+    const lyft = { ...uber, id: 't-2', merchant_name: 'Lyft', shown_name: 'Lyft' }
     answer({ rows: [lyft, uber] })
 
     const result = await loadSimilar(rides)

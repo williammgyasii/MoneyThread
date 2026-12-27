@@ -9,6 +9,7 @@ import type { Calendar, CashFlow, Dashboard, NetWorthHistory, Spending } from '@
 import type { Liability, Recurring, RecurringStream } from '@/features/planning/schemas'
 import { categoriesById, type Categories } from '@/features/categories/schemas'
 import type { Transaction, TransactionDetail, TransactionFacets } from '@/features/transactions/schemas'
+import type { Payers } from '@/features/payers/schemas'
 import type { Budget } from '@/features/budgets/schemas'
 import { addMonths, formatMonthTitle, localDay, monthTag, recentMonths } from '@/lib/dates'
 import { makeStore } from '@/app/store/store'
@@ -87,6 +88,7 @@ const uber: Transaction = {
   authorized_date: '2026-11-29',
   name: 'Uber 063015 SF**POOL**',
   merchant_name: 'Uber',
+  shown_name: 'Uber',
   amount: '-5.40',
   iso_currency_code: 'USD',
   category: filed('c-taxis'),
@@ -112,6 +114,7 @@ const toSavings: Transaction = {
   id: 't-3',
   name: 'TRANSFER TO SAVINGS',
   merchant_name: null,
+  shown_name: 'TRANSFER TO SAVINGS',
   amount: '-200.00',
   category: filed('c-savings'),
   plaid_category: 'TRANSFER_OUT',
@@ -124,6 +127,7 @@ const fromChecking: Transaction = {
   ...toSavings,
   id: 't-4',
   name: 'TRANSFER FROM CHECKING',
+  shown_name: 'TRANSFER FROM CHECKING',
   amount: '200.00',
   plaid_category: 'TRANSFER_IN',
   plaid_category_detailed: 'TRANSFER_IN_SAVINGS',
@@ -180,6 +184,7 @@ const payroll: Transaction = {
   date: '2026-11-29',
   name: 'Payroll',
   merchant_name: null,
+  shown_name: 'Payroll',
   amount: '2500.00',
   category: filed('c-paycheck'),
   plaid_category: 'INCOME',
@@ -208,6 +213,7 @@ const netflix: RecurringStream = {
   direction: 'outflow',
   description: 'NETFLIX.COM',
   merchant_name: 'Netflix',
+  shown_name: 'Netflix',
   frequency: 'MONTHLY',
   average_amount: '-15.49',
   monthly_amount: '-15.49',
@@ -218,6 +224,8 @@ const netflix: RecurringStream = {
   ask: false,
   cancelled: false,
   category_id: 'c-restaurants',
+  yours: false,
+  purpose: null,
 }
 
 const royalFarms: RecurringStream = {
@@ -225,6 +233,7 @@ const royalFarms: RecurringStream = {
   id: 'rs-4',
   description: 'ROYAL FARMS',
   merchant_name: 'Royal Farms',
+  shown_name: 'Royal Farms',
   frequency: 'WEEKLY',
   average_amount: '-40.00',
   monthly_amount: '-173.33',
@@ -238,6 +247,7 @@ const pay: RecurringStream = {
   direction: 'inflow',
   description: 'PAYROLL',
   merchant_name: null,
+  shown_name: 'PAYROLL',
   frequency: 'BIWEEKLY',
   average_amount: '2500.00',
   monthly_amount: '5416.67',
@@ -323,6 +333,7 @@ type Rule = { id: string; field: 'description' | 'merchant'; match: 'contains' |
 let rules: Rule[]
 let liabilities: unknown
 let recurring: Recurring
+let markFails = false
 let dashboard: unknown
 let cashFlow: unknown
 let spending: unknown
@@ -340,6 +351,13 @@ let reconnected: boolean
 let syncGate: Promise<void> | null
 let downBank: string | null
 let bodies: Record<string, unknown>
+let payers: Payers
+// Set to hold payer answers back until the test lets them go; the answer for failingAnswer gets a 500.
+let answerGate: Promise<void> | null
+let failingAnswer: string | null
+// Set to hold /api/payers back until the test lets it go; payersFail answers it with a 500.
+let payersGate: Promise<void> | null
+let payersFail: boolean
 
 function renderApp() {
   return render(
@@ -437,6 +455,25 @@ function setBudgetAnswer(pathname: string, amount: string | null) {
   return json({ amount })
 }
 
+// Like the API: a Yes or No moves a payer from the suggestions to the answers, Undo moves it back.
+function answerPayer(method: string, key: string, body: unknown) {
+  const waiting = payers.suggestions.find((s) => s.payer_key === key)
+  const answered = payers.answers.find((a) => a.payer_key === key)
+  if (method === 'PUT' && (waiting || answered)) {
+    const { names } = (waiting ?? answered)!
+    payers = {
+      suggestions: payers.suggestions.filter((s) => s.payer_key !== key),
+      answers: [...payers.answers.filter((a) => a.payer_key !== key), { payer_key: key, names, same: (body as { same: boolean }).same }],
+    }
+    return json(null, 204)
+  }
+  if (method === 'DELETE' && answered) {
+    payers = { suggestions: [...payers.suggestions, { payer_key: key, names: answered.names }], answers: payers.answers.filter((a) => a.payer_key !== key) }
+    return json(null, 204)
+  }
+  return json({ detail: 'No such payer.' }, 404)
+}
+
 function fakeApi(options: { failWith?: number } = {}) {
   vi.stubGlobal(
     'fetch',
@@ -500,8 +537,26 @@ function fakeApi(options: { failWith?: number } = {}) {
       }
       if (pathname === '/api/transactions' && transactionsGate) await transactionsGate
       if (pathname === '/api/transactions') return json(transactionsAnswer ?? transactionsPage(new URL(request.url).searchParams))
+      if (call === 'GET /api/payers' && payersGate) await payersGate
+      if (call === 'GET /api/payers' && payersFail) return json({ detail: 'boom' }, 500)
+      if (call === 'GET /api/payers') return json(payers)
+      if (pathname.startsWith('/api/payers/') && answerGate) await answerGate
+      if (pathname === `/api/payers/${encodeURIComponent(failingAnswer ?? '')}`) return json({ detail: 'boom' }, 500)
+      if (pathname.startsWith('/api/payers/')) return answerPayer(request.method, decodeURIComponent(pathname.slice('/api/payers/'.length)), bodies[call])
       if (call === 'GET /api/liabilities') return json(liabilities)
       if (call === 'GET /api/recurring') return json(recurring)
+      if (call === 'POST /api/recurring' && markFails) return json({ detail: 'boom' }, 500)
+      if (call === 'POST /api/recurring') {
+        const { transaction_id, frequency, purpose } = JSON.parse(text) as { transaction_id: string; frequency: string; purpose: string }
+        const { shown_name } = transactions.find((row) => row.id === transaction_id)!
+        const mark: RecurringStream = { ...netflix, id: 'mark-1', shown_name, frequency, purpose: purpose || null, yours: true, predicted_next_date: '2026-12-30' }
+        recurring = { ...recurring, streams: [...recurring.streams.filter((s) => s.id !== mark.id), mark] }
+        return json({ id: mark.id }, 201)
+      }
+      if (request.method === 'DELETE' && pathname.startsWith('/api/recurring/')) {
+        recurring = { ...recurring, hidden: recurring.hidden.filter((s) => pathname !== `/api/recurring/${s.id}`) }
+        return json(null, 204)
+      }
       if (request.method === 'PUT' && pathname.startsWith('/api/recurring/')) {
         const answered = [...recurring.streams, ...recurring.hidden].find((s) => pathname === `/api/recurring/${s.id}/answer`)
         const others = (streams: RecurringStream[]) => streams.filter((s) => s !== answered)
@@ -564,6 +619,7 @@ beforeEach(() => {
   rules = []
   liabilities = { liabilities: [] }
   recurring = nothingRecurs
+  markFails = false
   dashboard = nothingYet
   cashFlow = { months: [] }
   spending = { month: thisMonth, total: '0.00', categories: [] }
@@ -581,6 +637,11 @@ beforeEach(() => {
   syncGate = null
   downBank = null
   bodies = {}
+  payers = { suggestions: [], answers: [] }
+  answerGate = null
+  failingAnswer = null
+  payersGate = null
+  payersFail = false
   plaid.opened = []
   localStorage.clear()
   window.history.replaceState(null, '', '/')
@@ -1036,7 +1097,7 @@ describe('App', () => {
       month: thisMonth,
       days: [{ date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: 'c-restaurants', stream_id: 'rs-1', state: 'upcoming', transaction_id: null }] }],
     }
-    transactionsAnswer = { transactions: [{ ...uber, merchant_name: 'Netflix', amount: '-15.49' }], total: 1, next_cursor: null }
+    transactionsAnswer = { transactions: [{ ...uber, merchant_name: 'Netflix', shown_name: 'Netflix', amount: '-15.49' }], total: 1, next_cursor: null }
     fakeApi()
     openAt('/recurring')
 
@@ -1064,6 +1125,15 @@ describe('App', () => {
 
     await waitFor(() => expect(bodies['PUT /api/recurring/rs-1/answer']).toEqual({ recurring: true }))
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Hidden/ })).not.toBeInTheDocument())
+  })
+
+  it('WHEN the API names a stream differently from what the bank sent THEN Recurring asks about it by the API’s name', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    recurring = { streams: [{ ...royalFarms, merchant_name: null, description: 'ROYAL FARMS #112 DES:POS', shown_name: 'Royal Farms' }], hidden: [], monthly_in: '0.00', monthly_out: '-173.33' }
+    fakeApi()
+    openAt('/recurring')
+
+    expect(await screen.findByRole('region', { name: 'Is Royal Farms recurring?' })).toBeInTheDocument()
   })
 
   it('WHEN Recurring opens THEN today is picked and its day is shown', async () => {
@@ -1558,7 +1628,7 @@ describe('Dashboard', () => {
   })
 
   it('WHEN there are many transactions THEN Recent shows the newest five, and See all opens Transactions', async () => {
-    const many = Array.from({ length: 7 }, (_, i) => ({ ...uber, id: `t-${i}`, merchant_name: `Shop ${i}` }))
+    const many = Array.from({ length: 7 }, (_, i) => ({ ...uber, id: `t-${i}`, merchant_name: `Shop ${i}`, shown_name: `Shop ${i}` }))
     transactions = many
     fakeApi()
     openAt('/')
@@ -1615,6 +1685,116 @@ describe('Transactions page', () => {
     await waitFor(() => expect(bodies['PUT /api/transactions/t-1/note']).toEqual({ note: 'Paid for Makena on camp' }))
     await waitFor(() => expect(bodyRows()[0]).toHaveTextContent('Paid for Makena on camp'))
     expect(screen.queryByRole('dialog', { name: /Uber 063015/ })).not.toBeInTheDocument()
+  })
+
+  async function openMenuFor(name: string) {
+    await waitFor(() => expect(bodyRows()).toHaveLength(2))
+    await userEvent.click(within(bodyRows()[0]).getByRole('button', { name: `More for ${name}` }))
+    // Greyed out until the recurring list is in.
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: /^(Make|Stop) recurring$/ })).not.toHaveAttribute('aria-disabled', 'true'))
+  }
+
+  it('WHEN he makes Uber recurring from its ⋯ THEN Monthly and what it is for are saved, and it says when the next is due', async () => {
+    transactions = [{ ...uber, note: 'Rides to work' }, ...transactions.slice(1)]
+    fakeApi()
+    openAt('/transactions')
+
+    await openMenuFor('Uber')
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Make recurring' }))
+    expect(await screen.findByRole('combobox', { name: 'How often' })).toHaveValue('MONTHLY')
+    const purpose = screen.getByRole('textbox', { name: 'What’s it for?' })
+    expect(purpose).toHaveValue('Rides to work')
+    await userEvent.clear(purpose)
+    await userEvent.type(purpose, 'For my sister')
+    await userEvent.click(screen.getByRole('button', { name: 'Make recurring' }))
+
+    await waitFor(() =>
+      expect(bodies['POST /api/recurring']).toEqual({ transaction_id: 't-1', frequency: 'MONTHLY', purpose: 'For my sister' }),
+    )
+    expect(await screen.findByText('Uber is on Recurring. Next one: Dec 30.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /Uber 063015/ })).not.toBeInTheDocument()
+  })
+
+  it('WHEN saving it fails THEN what he typed stays and it says so', async () => {
+    markFails = true
+    fakeApi()
+    openAt('/transactions')
+
+    await openMenuFor('Uber')
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Make recurring' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'What’s it for?' }), 'Rides')
+    await userEvent.click(screen.getByRole('button', { name: 'Make recurring' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save it. Try again.')
+    expect(screen.getByRole('textbox', { name: 'What’s it for?' })).toHaveValue('Rides')
+  })
+
+  it('WHEN Plaid already has the name on Recurring THEN its ⋯ offers Stop recurring, not Make recurring', async () => {
+    recurring = { streams: [{ ...netflix, shown_name: 'Uber' }], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
+    fakeApi()
+    openAt('/transactions')
+
+    await openMenuFor('Uber')
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Stop recurring' }))
+
+    expect(screen.queryByRole('menuitem', { name: 'Edit recurring' })).not.toBeInTheDocument()
+    await waitFor(() => expect(bodies['PUT /api/recurring/rs-1/answer']).toEqual({ recurring: false }))
+  })
+
+  it('WHEN he marked it himself THEN Edit recurring opens with what he chose', async () => {
+    recurring = {
+      streams: [{ ...netflix, id: 'mark-1', shown_name: 'Uber', frequency: 'WEEKLY', yours: true, purpose: 'Rides' }],
+      hidden: [], monthly_in: '0.00', monthly_out: '-15.49',
+    }
+    fakeApi()
+    openAt('/transactions')
+
+    await openMenuFor('Uber')
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit recurring' }))
+
+    expect(await screen.findByRole('combobox', { name: 'How often' })).toHaveValue('WEEKLY')
+    expect(screen.getByRole('textbox', { name: 'What’s it for?' })).toHaveValue('Rides')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+  })
+
+  it('WHEN money comes in under a recurring payment’s name THEN that row isn’t taken for it', async () => {
+    recurring = { streams: [{ ...netflix, shown_name: 'Uber', direction: 'inflow' }], hidden: [], monthly_in: '15.49', monthly_out: '0.00' }
+    fakeApi()
+    openAt('/transactions')
+
+    await openMenuFor('Uber')
+
+    expect(await screen.findByRole('menuitem', { name: 'Make recurring' })).toBeInTheDocument()
+  })
+
+  it('WHEN his own mark is hidden THEN Remove forgets it, and Plaid’s has no Remove', async () => {
+    recurring = {
+      streams: [], monthly_in: '0.00', monthly_out: '0.00',
+      hidden: [{ ...netflix, id: 'mark-1', shown_name: 'Learnhub', yours: true }, royalFarms],
+    }
+    fakeApi()
+    openAt('/recurring')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Hidden (2)' }))
+    expect(screen.queryByRole('button', { name: 'Remove Royal Farms' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Learnhub' }))
+
+    expect(await screen.findByRole('button', { name: 'Hidden (1)' })).toBeInTheDocument()
+    expect(screen.queryByText('Learnhub')).not.toBeInTheDocument()
+  })
+
+  it('WHEN a recurring payment says what it is for THEN its day shows it', async () => {
+    recurring = { streams: [{ ...netflix, yours: true, purpose: 'For my sister' }], hidden: [], monthly_in: '0.00', monthly_out: '-15.49' }
+    calendar = {
+      month: thisMonth,
+      days: [{ date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', category_id: null, stream_id: 'rs-1', state: 'upcoming', transaction_id: null }] }],
+    }
+    fakeApi()
+    openAt('/recurring')
+
+    await userEvent.click(await within(await screen.findByRole('region', { name: 'Recurring calendar' })).findByRole('button', { name: /^15 .*1 due/ }))
+
+    expect(within(await screen.findByRole('region', { name: /^15 / })).getByText('For my sister')).toBeInTheDocument()
   })
 
   it('WHEN a row has a note THEN its ⋯ opens it to edit, Remove note clears it, and the details show it', async () => {
@@ -1702,6 +1882,16 @@ describe('Transactions page', () => {
     expect(header('Date')).toHaveAttribute('aria-sort', 'descending')
   })
 
+  it('WHEN the API names a row differently from what the bank sent THEN the table shows the API’s name', async () => {
+    transactions = [{ ...payroll, name: 'NORTH HARBOR HEA DES:PAYROLL ID:XXXXX12', merchant_name: null, shown_name: 'North Harbor Health' }]
+    fakeApi()
+    openAt('/transactions')
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(1))
+    expect(bodyRows()[0]).toHaveTextContent('North Harbor Health')
+    expect(bodyRows()[0]).not.toHaveTextContent('DES:PAYROLL')
+  })
+
   function cell(row: HTMLElement, column: string) {
     const columns = within(screen.getByRole('table', { name: 'Transactions' })).getAllByRole('columnheader')
     const index = columns.findIndex((c) => c.textContent?.startsWith(column))
@@ -1765,7 +1955,7 @@ describe('Transactions page', () => {
 
   it('WHEN a description is long THEN the full text is there on hover', async () => {
     const long = 'AMAZON MARKETPLACE PMTS AMZN.COM/BILL WA 98109 ORDER 113-4459921'
-    transactions = [{ ...uber, merchant_name: null, name: long }]
+    transactions = [{ ...uber, merchant_name: null, name: long, shown_name: long }]
     fakeApi()
     openAt('/transactions')
     await waitFor(() => expect(bodyRows()).toHaveLength(1))
@@ -1937,7 +2127,7 @@ describe('Transactions page', () => {
         disconnect() {}
       },
     )
-    transactions = Array.from({ length: 60 }, (_, i) => ({ ...uber, id: `t-${i}`, merchant_name: `Shop ${i}` }))
+    transactions = Array.from({ length: 60 }, (_, i) => ({ ...uber, id: `t-${i}`, merchant_name: `Shop ${i}`, shown_name: `Shop ${i}` }))
     fakeApi()
     openAt('/transactions')
     await waitFor(() => expect(bodyRows()).toHaveLength(50))
@@ -1952,7 +2142,7 @@ describe('Transactions page', () => {
   })
 
   it('WHEN more pages are left THEN Show more loads the next one too, for a keyboard', async () => {
-    transactions = Array.from({ length: 60 }, (_, i) => ({ ...uber, id: `t-${i}`, merchant_name: `Shop ${i}` }))
+    transactions = Array.from({ length: 60 }, (_, i) => ({ ...uber, id: `t-${i}`, merchant_name: `Shop ${i}`, shown_name: `Shop ${i}` }))
     fakeApi()
     openAt('/transactions')
     await waitFor(() => expect(bodyRows()).toHaveLength(50))
@@ -2294,6 +2484,22 @@ describe('Picking a category in the table', () => {
     await waitFor(() => expect(bodies['PATCH /api/transactions/t-1']).toEqual({ category_id: null }))
     // Only the server knows which category his rules give it, so the row changes once the answer is back.
     await waitFor(async () => expect(await categoryButton('Uber')).toHaveTextContent('Taxis and ride shares'))
+  })
+
+  it('WHEN he hands it back while similar rows are still being looked for THEN the row changes without waiting for them', async () => {
+    let letGo = () => {}
+    similarGate = new Promise((resolve) => (letGo = resolve))
+    transactions = [{ ...uber, category: filed('c-restaurants'), category_set_by: 'you' }, payroll]
+    fakeApi()
+    openAt('/transactions?q=uber')
+
+    expect(await screen.findByText('Looking for similar…')).toBeInTheDocument()
+    await userEvent.click(await categoryButton('Uber'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Let my rules decide' }))
+
+    await waitFor(async () => expect(await categoryButton('Uber')).toHaveTextContent('Taxis and ride shares'))
+    expect(screen.getByText('Looking for similar…')).toBeInTheDocument()
+    letGo()
   })
 })
 
@@ -2964,7 +3170,7 @@ describe('Rules file rows for him', () => {
   })
 
   it('WHEN the row has no merchant THEN the rule looks for its description, and editing the text recounts', async () => {
-    transactions = [uber, payroll, { ...payroll, id: 't-3', name: 'Payroll bonus' }]
+    transactions = [uber, payroll, { ...payroll, id: 't-3', name: 'Payroll bonus', shown_name: 'Payroll bonus' }]
     fakeApi()
     openAt('/transactions')
 
@@ -3359,5 +3565,197 @@ describe('Week by week', () => {
     const table = await screen.findByRole('table', { name: 'Transactions' })
     expect(within(table).getAllByRole('row').filter((row) => row.hasAttribute('data-week'))).toEqual([])
     expect(calls.some((call) => call.startsWith('GET /api/transactions/weeks'))).toBe(false)
+  })
+})
+
+describe('Same payer?', () => {
+  const ACH = 'NORTH HARBOR HEA DES:PAYROLL ID:XXXXX5678 INDN:SAM ADDO CO ID:XXXXX1234 PPD'
+  const northHarbor = { payer_key: 'NORTH HARBOR HEA', names: ['NORTH HARBOR HEA', ACH] }
+  const cedarlab = { payer_key: 'CEDARLAB', names: ['CEDARLAB', 'Cedarlab Inc'] }
+
+  function bar() {
+    return screen.findByRole('region', { name: 'Same payer?' })
+  }
+
+  it('WHEN two names look like one payer THEN a bar on any page asks with both names, and Yes saves it and the bar goes', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [northHarbor], answers: [] }
+    fakeApi()
+    openAt('/recurring')
+
+    const asking = await bar()
+    expect(asking).toHaveTextContent('These might be the same payer: NORTH HARBOR HEA and NORTH HARBOR HEA DES:PAYROLL')
+    await userEvent.click(within(asking).getByRole('button', { name: 'Yes, same payer' }))
+
+    await waitFor(() => expect(bodies['PUT /api/payers/NORTH%20HARBOR%20HEA']).toEqual({ same: true }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Same payer?' })).not.toBeInTheDocument())
+  })
+
+  it('WHEN he says No THEN it is saved and the next payer is asked about', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [northHarbor, cedarlab], answers: [] }
+    fakeApi()
+    openAt('/')
+
+    await userEvent.click(within(await bar()).getByRole('button', { name: 'No, different payers' }))
+
+    await waitFor(() => expect(bodies['PUT /api/payers/NORTH%20HARBOR%20HEA']).toEqual({ same: false }))
+    await waitFor(async () => expect(await bar()).toHaveTextContent('CEDARLAB and Cedarlab Inc'))
+  })
+
+  it('WHEN he answers and the save is still on its way THEN the bar moves to the next payer at once', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [northHarbor, cedarlab], answers: [] }
+    let release = () => {}
+    answerGate = new Promise((resolve) => (release = resolve))
+    fakeApi()
+    openAt('/')
+
+    await userEvent.click(within(await bar()).getByRole('button', { name: 'No, different payers' }))
+
+    await waitFor(async () => expect(await bar()).toHaveTextContent('CEDARLAB and Cedarlab Inc'))
+    release()
+  })
+
+  it('WHEN his answer fails to save THEN the payer is asked about again', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [northHarbor], answers: [] }
+    failingAnswer = northHarbor.payer_key
+    fakeApi()
+    openAt('/')
+
+    await userEvent.click(within(await bar()).getByRole('button', { name: 'Yes, same payer' }))
+
+    await waitFor(() => expect(calls).toContain('PUT /api/payers/NORTH%20HARBOR%20HEA'))
+    expect(await bar()).toHaveTextContent('These might be the same payer: NORTH HARBOR HEA')
+  })
+
+  it('WHEN he answers two payers quickly and the first fails to save THEN only the first is asked again', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [northHarbor, cedarlab], answers: [] }
+    failingAnswer = northHarbor.payer_key
+    let release = () => {}
+    answerGate = new Promise((resolve) => (release = resolve))
+    fakeApi()
+    openAt('/')
+
+    await userEvent.click(within(await bar()).getByRole('button', { name: 'Yes, same payer' }))
+    await waitFor(async () => expect(await bar()).toHaveTextContent('CEDARLAB and Cedarlab Inc'))
+    await userEvent.click(within(await bar()).getByRole('button', { name: 'Yes, same payer' }))
+    release()
+
+    await waitFor(() => expect(bodies['PUT /api/payers/CEDARLAB']).toEqual({ same: true }))
+    await waitFor(async () => expect(await bar()).toHaveTextContent('These might be the same payer: NORTH HARBOR HEA'))
+    expect(screen.getByRole('region', { name: 'Same payer?' })).not.toHaveTextContent('CEDARLAB')
+  })
+
+  it('WHEN he closes the bar THEN nothing is saved and it stays closed as he moves between pages', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [northHarbor], answers: [] }
+    fakeApi()
+    openAt('/')
+
+    await userEvent.click(within(await bar()).getByRole('button', { name: 'Not now' }))
+    await userEvent.click(within(sidebar()).getByRole('link', { name: 'Transactions' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Transactions' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Same payer?' })).not.toBeInTheDocument()
+    expect(Object.keys(bodies).some((call) => call.startsWith('PUT /api/payers'))).toBe(false)
+  })
+
+  it('WHEN no names look alike THEN there is no bar', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    fakeApi()
+    openAt('/')
+
+    await waitFor(() => expect(calls).toContain('GET /api/payers'))
+    expect(screen.queryByRole('region', { name: 'Same payer?' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN he says Yes on Transactions THEN the rows load again, so the payer’s name shows at once', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [northHarbor], answers: [] }
+    fakeApi()
+    openAt('/transactions')
+    await screen.findByRole('table', { name: 'Transactions' })
+    const loads = () => calls.filter((call) => call.startsWith('GET /api/transactions?')).length
+    const before = loads()
+
+    await userEvent.click(within(await bar()).getByRole('button', { name: 'Yes, same payer' }))
+
+    await waitFor(() => expect(loads()).toBeGreaterThan(before))
+  })
+
+  it('WHEN Payers opens from Transactions THEN it lists who is waiting and what he said, and Undo asks again', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [cedarlab], answers: [{ ...northHarbor, same: true }] }
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Payers' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Payers' })
+    expect(within(sheet).getByRole('list', { name: 'Waiting for you' })).toHaveTextContent('CEDARLAB and Cedarlab Inc')
+    const answered = within(sheet).getByRole('list', { name: 'Your answers' })
+    expect(answered).toHaveTextContent('NORTH HARBOR HEA')
+    expect(answered).toHaveTextContent('Same payer')
+    await userEvent.click(within(answered).getByRole('button', { name: 'Undo NORTH HARBOR HEA' }))
+
+    await waitFor(() => expect(calls).toContain('DELETE /api/payers/NORTH%20HARBOR%20HEA'))
+    await waitFor(() => expect(within(sheet).queryByRole('list', { name: 'Your answers' })).not.toBeInTheDocument())
+    expect(within(sheet).getByRole('list', { name: 'Waiting for you' })).toHaveTextContent('NORTH HARBOR HEA')
+  })
+
+  it('WHEN he presses Undo and the save is still on its way THEN the payer is waiting for him again at once', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [], answers: [{ ...northHarbor, same: false }] }
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Payers' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Payers' })
+    let release = () => {}
+    answerGate = new Promise((resolve) => (release = resolve))
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Undo NORTH HARBOR HEA' }))
+
+    await waitFor(() => expect(within(sheet).getByRole('list', { name: 'Waiting for you' })).toHaveTextContent('NORTH HARBOR HEA'))
+    expect(within(sheet).queryByRole('list', { name: 'Your answers' })).not.toBeInTheDocument()
+    release()
+  })
+
+  it('WHEN Payers opens before his payers have loaded THEN it shows they are loading', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    let release = () => {}
+    payersGate = new Promise((resolve) => (release = resolve))
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Payers' }))
+
+    expect(within(await screen.findByRole('dialog', { name: 'Payers' })).getByLabelText('Loading payers')).toBeInTheDocument()
+    release()
+  })
+
+  it('WHEN his payers can’t load THEN the sheet says so', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payersFail = true
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Payers' }))
+
+    expect(await within(await screen.findByRole('dialog', { name: 'Payers' })).findByText("Couldn't load your payers. Press Refresh to try again.")).toBeInTheDocument()
+  })
+
+  it('WHEN he answers from the sheet THEN it is saved like the bar’s answer', async () => {
+    ledger = { bank_links: [platypus], accounts: [checking] }
+    payers = { suggestions: [cedarlab], answers: [] }
+    fakeApi()
+    openAt('/transactions')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Payers' }))
+    const waiting = within(await screen.findByRole('dialog', { name: 'Payers' })).getByRole('list', { name: 'Waiting for you' })
+    await userEvent.click(within(waiting).getByRole('button', { name: 'Yes, same payer' }))
+
+    await waitFor(() => expect(bodies['PUT /api/payers/CEDARLAB']).toEqual({ same: true }))
   })
 })

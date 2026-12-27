@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { formatAmount } from '@/lib/money'
 import { quietButton, row, rowMain, rows, rowSub, rowTitle, rowTitleWithTag, transferBadge } from '@/lib/ui'
-import { useAnswerRecurringMutation } from './api'
+import { useAnswerRecurringMutation, useUnmarkRecurringMutation } from './api'
 import type { RecurringStream } from './schemas'
-import { frequencyLabel, streamName } from './streams'
+import { frequencyLabel } from './streams'
 
 /** What he said isn't recurring, folded away under the calendar, each with a way back. */
 export function RecurringHidden({ hidden }: { hidden: RecurringStream[] }) {
   const [open, setOpen] = useState(false)
   const [answer] = useAnswerRecurringMutation()
+  const [unmark] = useUnmarkRecurringMutation()
   if (hidden.length === 0) return null
 
   return (
@@ -22,7 +23,7 @@ export function RecurringHidden({ hidden }: { hidden: RecurringStream[] }) {
             <li key={stream.id} className={row}>
               <span className={rowMain}>
                 <span className={rowTitleWithTag}>
-                  <span className={`${rowTitle} text-ink-muted line-through decoration-ink-muted/40`}>{streamName(stream)}</span>
+                  <span className={`${rowTitle} text-ink-muted line-through decoration-ink-muted/40`}>{stream.shown_name}</span>
                   <span className={transferBadge}>{stream.cancelled ? 'Cancelled' : 'Not recurring'}</span>
                 </span>
                 <span className={rowSub}>{frequencyLabel(stream.frequency)}</span>
@@ -32,12 +33,17 @@ export function RecurringHidden({ hidden }: { hidden: RecurringStream[] }) {
               </span>
               <button
                 type="button"
-                aria-label={`Show ${streamName(stream)} again`}
+                aria-label={`Show ${stream.shown_name} again`}
                 className={quietButton}
                 onClick={() => void answer({ id: stream.id, recurring: true })}
               >
                 Show again
               </button>
+              {stream.yours && (
+                <button type="button" aria-label={`Remove ${stream.shown_name}`} className={quietButton} onClick={() => void unmark(stream.id)}>
+                  Remove
+                </button>
+              )}
             </li>
           ))}
         </ul>

@@ -2,6 +2,10 @@ import { useRef, useState } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent } from '@/components/ui/popover'
+import { useAnswerRecurringMutation, useGetRecurringQuery } from '@/features/planning/api'
+import { MakeRecurring } from '@/features/planning/MakeRecurring'
+import type { RecurringStream } from '@/features/planning/schemas'
+import { streamFor } from '@/features/planning/streams'
 import { flatMenu, menuOption, plainButton, primaryButton, quietButton } from '@/lib/ui'
 import { useSaveNoteMutation } from './api'
 import type { Transaction } from './schemas'
@@ -14,13 +18,19 @@ type Props = {
   onDelete: (transaction: Transaction, deleted: boolean) => void
 }
 
-/** The ⋯ on a row: his own words about it ("Paid for Makena on camp"), and deleting it from his list and totals. */
+/** The ⋯ on a row: his own words about it ("Paid for Makena on camp"), saying it repeats, and
+deleting it from his list and totals. */
 export function RowMenu({ transaction, onDelete }: Props) {
   const anchor = useRef<HTMLSpanElement>(null)
   const [noteOpen, setNoteOpen] = useState(false)
   const [text, setText] = useState('')
   const [saveNote] = useSaveNoteMutation()
-  const name = transaction.merchant_name ?? transaction.name
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [marking, setMarking] = useState<{ current: RecurringStream | undefined } | null>(null)
+  const { data: recurring, isLoading } = useGetRecurringQuery(undefined, { skip: !menuOpen })
+  const [answer] = useAnswerRecurringMutation()
+  const stream = streamFor(recurring, transaction)
+  const name = transaction.shown_name
 
   function openNote() {
     setText(transaction.note ?? '')
@@ -35,7 +45,7 @@ export function RowMenu({ transaction, onDelete }: Props) {
   return (
     // The row opens on a click anywhere; clicks in here, the menu's and the note's included, stay here.
     <span ref={anchor} className="inline-flex" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger aria-label={`More for ${name}`} className={quietButton}>
           <MoreHorizontal aria-hidden className="size-4" />
         </DropdownMenuTrigger>
@@ -43,6 +53,16 @@ export function RowMenu({ transaction, onDelete }: Props) {
           <DropdownMenuItem className={menuOption} onClick={openNote}>
             {transaction.note ? 'Edit note' : 'Add note'}
           </DropdownMenuItem>
+          {!transaction.deleted && (!stream || stream.yours) && (
+            <DropdownMenuItem className={menuOption} disabled={isLoading} onClick={() => setMarking({ current: stream })}>
+              {stream ? 'Edit recurring' : 'Make recurring'}
+            </DropdownMenuItem>
+          )}
+          {!transaction.deleted && stream && (
+            <DropdownMenuItem className={menuOption} onClick={() => void answer({ id: stream.id, recurring: false })}>
+              Stop recurring
+            </DropdownMenuItem>
+          )}
           {transaction.deleted ? (
             <DropdownMenuItem className={menuOption} onClick={() => onDelete(transaction, false)}>
               Restore
@@ -77,6 +97,11 @@ export function RowMenu({ transaction, onDelete }: Props) {
               Save note
             </button>
           </div>
+        </PopoverContent>
+      </Popover>
+      <Popover open={marking !== null} onOpenChange={(open) => !open && setMarking(null)}>
+        <PopoverContent anchor={anchor} align="start" className={`${flatMenu} w-80 p-3`}>
+          {marking && <MakeRecurring transaction={transaction} current={marking.current} />}
         </PopoverContent>
       </Popover>
     </span>

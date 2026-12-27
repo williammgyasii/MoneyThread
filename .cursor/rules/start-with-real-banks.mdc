@@ -1,0 +1,27 @@
+---
+description: "Start the project" means the local stack on prod-copy, with William's real banks
+alwaysApply: true
+---
+
+# Start with the real banks
+
+When William says "start the project" (or "run it"), he wants his real banks: the Neon branch `prod-copy`, never the
+`dev` branch with Plaid's sandbox banks (William, 2026-12-27). Use sandbox only when he asks for it, or for a test that
+links a bank (linking is locked on prod-copy).
+
+Two background terminals:
+
+```bash
+cd apps/api && set -a && source ~/.config/moneythread/infra.env && set +a && npm run dev:prod-copy   # :8787
+cd apps/web && npm run dev                                                                            # :5173
+```
+
+- Already running on sandbox (`--env dev`): stop that API first; both use :8787. The web app can stay up.
+- Check before saying it's up: `/api/health` and `/api/ledger` answer 200 through :5173. Report counts, never names,
+  balances or account numbers.
+- `npm run copy:prod` resets the copy to prod and wipes what he did on it (answers, rules, notes). Only when he asks.
+
+```
+❌ "start the project" → npm run dev (sandbox banks)
+✅ "start the project" → npm run dev:prod-copy + the web app → "Running on your real banks: http://localhost:5173"
+```

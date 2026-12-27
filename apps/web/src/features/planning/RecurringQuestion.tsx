@@ -1,6 +1,6 @@
 import { plainButton, primaryButton } from '@/lib/ui'
 import { useAnswerRecurringMutation, useGetRecurringQuery } from './api'
-import { streamDetails, streamName } from './streams'
+import { streamDetails } from './streams'
 
 /** One stream Plaid has only just spotted at a time: he says whether it's recurring, and it isn't asked again. */
 export function RecurringQuestion() {
@@ -8,7 +8,7 @@ export function RecurringQuestion() {
   const [answer, { isLoading, isError }] = useAnswerRecurringMutation()
   const asked = data?.streams.find((stream) => stream.ask)
   if (!asked) return null
-  const title = `Is ${streamName(asked)} recurring?`
+  const title = `Is ${asked.shown_name} recurring?`
 
   return (
     <section aria-label={title} className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-brand/10 p-4 ring-1 ring-brand/25">

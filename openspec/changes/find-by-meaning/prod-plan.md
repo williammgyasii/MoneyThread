@@ -27,7 +27,7 @@
 
 ## Data
 
-- [ ] None by hand. The first write or the 11:00 cron after the deploy embeds up to 200 rows a run (prod has 204 on 12-12, so two runs).
+- [x] None by hand. The first write or the 11:00 cron after the deploy embeds up to 200 rows a run (prod has 204 on 12-12, so two runs).
       To start it at once: save and clear a note on any row, or Refresh.
 
 ## Deploy order
@@ -39,11 +39,11 @@
 
 ## Checks after
 
-- [ ] `npx wrangler vectorize list-metadata-index moneythread-transactions` lists `user_id` (string).
-- [ ] `select count(*) from transaction_embeddings where index_name = 'moneythread-transactions'` equals
+- [x] `npx wrangler vectorize list-metadata-index moneythread-transactions` lists `user_id` (string).
+- [x] `select count(*) from transaction_embeddings where index_name = 'moneythread-transactions'` equals
       `select count(*) from transactions` (read-only).
 - [ ] Workers Logs: `embeddings_caught_up` with `embedded` > 0, no `embeddings_catch_up_failed`.
-- [ ] On the live site, Transactions, search "rides": a Similar group with ride rows.
+- [x] On the live site, Transactions, search "rides": a Similar group with ride rows.
 - [ ] The `moneythread` gateway's analytics count the release's calls, and its logs list stays empty.
 
 ## Rollback

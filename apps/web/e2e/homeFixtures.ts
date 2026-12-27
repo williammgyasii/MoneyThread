@@ -47,6 +47,8 @@ export const spending = {
   ],
 }
 
+const notAStream = { category_id: null, stream_id: null, transaction_id: null, state: null }
+
 const calendar = {
   month: thisMonth,
   days: [
@@ -56,10 +58,10 @@ const calendar = {
     {
       date: `${thisMonth}-04`,
       spent: '-64.00',
-      items: [{ kind: 'bill', name: 'Plaid Credit Card', amount: '-35.00', is_transfer: false }],
+      items: [{ kind: 'bill', name: 'Plaid Credit Card', amount: '-35.00', ...notAStream }],
     },
-    { date: `${thisMonth}-12`, spent: null, items: [{ kind: 'recurring', name: 'Payroll', amount: '2500.00', is_transfer: false }] },
-    { date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', is_transfer: false }] },
+    { date: `${thisMonth}-12`, spent: null, items: [{ kind: 'recurring', name: 'Payroll', amount: '2500.00', ...notAStream, state: 'upcoming' }] },
+    { date: `${thisMonth}-15`, spent: null, items: [{ kind: 'recurring', name: 'Netflix', amount: '-15.49', ...notAStream, state: 'upcoming' }] },
   ],
 }
 

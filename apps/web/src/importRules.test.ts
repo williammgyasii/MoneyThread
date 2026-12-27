@@ -21,11 +21,15 @@ const CROSS_FEATURE = new Map([
   ['features/planning/RecurringCalendar.tsx -> features/home/api', 'Recurring shows the same days due as Home’s calendar'],
   ['features/planning/RecurringCalendar.tsx -> features/categories/api', 'in the colour of each payment’s category'],
   ['features/home/components/ThisMonthCard.tsx -> features/planning/api', 'This month adds up recurring money'],
+  ['features/transactions/RowMenu.tsx -> features/planning/api', "a row's ⋯ knows whether it is recurring, and stops it"],
+  ['features/transactions/RowMenu.tsx -> features/planning/MakeRecurring', 'and makes it recurring'],
+  ['features/transactions/RowMenu.tsx -> features/planning/streams', 'by the name both show'],
   ['features/transactions/FilterBar.tsx -> features/categories/api', 'the Category filter lists his categories by type'],
   ['features/transactions/TransactionsTable.tsx -> features/categories/CategoryPicker', "a row's category is picked in place"],
   ['features/transactions/TransactionSheet.tsx -> features/categories/CategoryPicker', 'and in its sheet'],
   ['features/transactions/TransactionsPage.tsx -> features/categories/RuleOffer', 'after a pick, it offers a rule for rows like it'],
   ['features/transactions/TransactionsPage.tsx -> features/categories/RulesPanel', 'his rules sit beside the rows they file'],
+  ['features/transactions/TransactionsPage.tsx -> features/payers/PayersSheet', 'and his payers beside the rows they name'],
 ])
 
 // The shell loads the ledger once and hands it to its pages; tests may build the app's store.

@@ -4,6 +4,8 @@ import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
 export const baseApi = createApi({
   reducerPath: 'api',
   baseQuery: fetchBaseQuery({ baseUrl: new URL('/api', window.location.origin).href }),
-  tagTypes: ['Ledger', 'Transactions', 'Categories', 'Rules', 'Liabilities', 'Recurring', 'Dashboard', 'Insights', 'Budget'],
+  tagTypes: ['Ledger', 'Transactions', 'Categories', 'Rules', 'Liabilities', 'Recurring', 'Dashboard', 'Insights', 'Budget', 'Payers'],
+  // A save refreshes what it changed at once; the default waits for every other request, and similar rows are slow.
+  invalidationBehavior: 'immediately',
   endpoints: () => ({}),
 })

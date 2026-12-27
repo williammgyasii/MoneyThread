@@ -6,7 +6,7 @@ import { formatAmount } from '@/lib/money'
 import { money, moneyIn, row, rowMain, rowSub, rowTitle } from '@/lib/ui'
 
 export function TransactionRow({ transaction }: { transaction: Transaction }) {
-  const shown = transaction.merchant_name ?? transaction.name
+  const shown = transaction.shown_name
   const details = [categoryName(transaction), transaction.account.name, transaction.pending ? 'Pending' : null]
   return (
     <li className={row}>

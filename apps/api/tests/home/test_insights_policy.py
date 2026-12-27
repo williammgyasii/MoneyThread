@@ -1,3 +1,4 @@
+import dataclasses
 import datetime as dt
 from decimal import Decimal
 import uuid
@@ -101,6 +102,7 @@ def stream(name: str, predicted: dt.date | None, amount: str, frequency: str = "
         direction="outflow" if Decimal(amount) < 0 else "inflow",
         description=name.upper(),
         merchant_name=name,
+        shown_name=name,
         frequency=frequency,
         average_amount=Decimal(amount),
         monthly_amount=Decimal(amount),
@@ -149,6 +151,14 @@ def test_when_streams_and_bills_are_due_then_each_day_lists_them_biggest_first_a
     ]
 
 
+def test_a_stream_on_the_calendar_is_called_by_its_name_to_show():
+    payroll = dataclasses.replace(stream("Payroll", D(2026, 12, 4), "2500.00"), merchant_name=None, shown_name="NORTH HARBOR HEA")
+
+    [day] = calendar_days([payroll], [], DECEMBER, {}, today=D(2026, 12, 1))
+
+    assert [item.name for item in day.items] == ["NORTH HARBOR HEA"]
+
+
 def test_when_a_bill_has_no_due_date_or_is_due_another_month_then_it_is_not_on_the_calendar():
     bills = [bill("No date", None, "35.00"), bill("January", D(2027, 1, 4), "35.00")]
 
@@ -188,7 +198,7 @@ def states(days) -> list[tuple[dt.date, str | None, Decimal | None]]:
 
 
 def test_when_pay_already_came_this_month_then_it_is_paid_on_the_day_it_landed_and_the_rest_is_upcoming():
-    pay = stream("First Choice", D(2026, 12, 17), "495.00", "WEEKLY")
+    pay = stream("North Harbor", D(2026, 12, 17), "495.00", "WEEKLY")
     first, second = uuid4(), uuid4()
     landed = {pay.id: [(D(2026, 12, 3), Decimal("495.00"), first), (D(2026, 12, 10), Decimal("502.10"), second)]}
 
@@ -205,13 +215,13 @@ def test_when_pay_already_came_this_month_then_it_is_paid_on_the_day_it_landed_a
 
 
 def test_when_pay_is_due_today_and_not_in_yet_then_it_is_still_upcoming():
-    days = calendar_days([stream("First Choice", D(2026, 12, 11), "260.00", "WEEKLY")], [], DECEMBER, {}, today=D(2026, 12, 11))
+    days = calendar_days([stream("North Harbor", D(2026, 12, 11), "260.00", "WEEKLY")], [], DECEMBER, {}, today=D(2026, 12, 11))
 
     assert states(days)[0] == (D(2026, 12, 11), "upcoming", Decimal("260.00"))
 
 
 def test_when_its_day_passed_and_plaid_hasnt_shown_it_then_it_is_late_until_the_next_one_is_due():
-    days = calendar_days([stream("First Choice", D(2026, 12, 4), "260.00", "WEEKLY")], [], DECEMBER, {}, today=D(2026, 12, 12))
+    days = calendar_days([stream("North Harbor", D(2026, 12, 4), "260.00", "WEEKLY")], [], DECEMBER, {}, today=D(2026, 12, 12))
 
     assert states(days)[:2] == [(D(2026, 12, 11), "late", Decimal("260.00")), (D(2026, 12, 18), "upcoming", Decimal("260.00"))]
 

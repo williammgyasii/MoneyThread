@@ -1,9 +1,10 @@
 import { useCallback, useMemo, useState } from 'react'
-import { ListFilter, Trash2 } from 'lucide-react'
+import { ListFilter, Trash2, Users } from 'lucide-react'
 import { useShell } from '@/app/layout/useShell'
 import { Skeleton } from '@/components/ui/skeleton'
 import { RuleOffer } from '@/features/categories/RuleOffer'
 import { RulesPanel } from '@/features/categories/RulesPanel'
+import { PayersSheet } from '@/features/payers/PayersSheet'
 import type { FiledCategory } from '@/features/categories/schemas'
 import { menuButton, muted, notice, pageTitle, panel, plainButton, quietButton } from '@/lib/ui'
 import { weeksOf } from '@/lib/weeks'
@@ -63,6 +64,7 @@ export function TransactionsPage() {
   const [pickFailed, setPickFailed] = useState<string | null>(null)
   const [offer, setOffer] = useState<{ row: Transaction; category: FiledCategory } | null>(null)
   const [rulesOpen, setRulesOpen] = useState(false)
+  const [payersOpen, setPayersOpen] = useState(false)
   const [setDeleted] = useSetDeletedMutation()
   const [justDeleted, setJustDeleted] = useState<Transaction | null>(null)
   const onDelete = useCallback(
@@ -80,7 +82,7 @@ export function TransactionsPage() {
         .unwrap()
         .then(() => category && setOffer({ row: transaction, category }))
         .catch(() => {
-          const name = transaction.merchant_name ?? transaction.name
+          const name = transaction.shown_name
           const before = transaction.category ? ` It's back to ${transaction.category.name}.` : ''
           setPickFailed(`Couldn't save the category for ${name}.${before}`)
         })
@@ -102,6 +104,10 @@ export function TransactionsPage() {
           <button type="button" className={menuButton} onClick={() => setRulesOpen(true)}>
             <ListFilter aria-hidden className="size-3.5 text-ink-muted" />
             Rules
+          </button>
+          <button type="button" className={menuButton} onClick={() => setPayersOpen(true)}>
+            <Users aria-hidden className="size-3.5 text-ink-muted" />
+            Payers
           </button>
           <button
             type="button"
@@ -125,7 +131,7 @@ export function TransactionsPage() {
       {justDeleted && (
         <div className={`${panel} mb-4 flex items-center justify-between gap-3 py-2.5`}>
           <p role="status" className={muted}>
-            Deleted {justDeleted.merchant_name ?? justDeleted.name}. It’s left out of your totals.
+            Deleted {justDeleted.shown_name}. It’s left out of your totals.
           </p>
           <button type="button" className={plainButton} onClick={() => onDelete(justDeleted, false)}>
             Undo
@@ -133,6 +139,7 @@ export function TransactionsPage() {
         </div>
       )}
       <RulesPanel open={rulesOpen} onOpenChange={setRulesOpen} />
+      <PayersSheet open={payersOpen} onOpenChange={setPayersOpen} />
       {offer && <RuleOffer key={offer.row.id} row={offer.row} category={offer.category} onClose={() => setOffer(null)} />}
       <section
         aria-label="Transaction list"

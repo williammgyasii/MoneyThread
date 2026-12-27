@@ -9,7 +9,7 @@ import uuid
 from moneythread.accounts.ledger import load_ledger
 from moneythread.banks import bank_links_store
 from moneythread.banks.linking import link_bank
-from moneythread.banks.models import AccountRecord, SyncChanges, TransactionRecord
+from moneythread.banks.models import AccountRecord, RecurringStreamRecord, SyncChanges, TransactionRecord
 from moneythread.banks.plaid_client import SyncPage
 from moneythread.config import Settings
 from moneythread.platform.token_cipher import TokenCipher
@@ -63,6 +63,29 @@ def a_transaction(plaid_transaction_id: str, plaid_account_id: str, **overrides)
         **overrides,
     }
     return TransactionRecord(**fields)
+
+
+def a_stream_record(plaid_stream_id: str, plaid_account_id: str, **overrides) -> RecurringStreamRecord:
+    fields = {
+        "plaid_stream_id": plaid_stream_id,
+        "plaid_account_id": plaid_account_id,
+        "direction": "inflow",
+        "description": "PAYROLL ACME",
+        "merchant_name": None,
+        "frequency": "BIWEEKLY",
+        "average_amount": Decimal("2500.00"),
+        "last_amount": Decimal("2500.00"),
+        "iso_currency_code": "USD",
+        "first_date": date(2026, 1, 9),
+        "last_date": date(2026, 12, 4),
+        "predicted_next_date": date(2026, 12, 18),
+        "is_active": True,
+        "status": "MATURE",
+        "category": "INCOME",
+        "category_detailed": "INCOME_WAGES",
+        **overrides,
+    }
+    return RecurringStreamRecord(**fields)
 
 
 def changes(accounts=(), upserts=(), removed_ids=(), cursor="cursor-1") -> SyncChanges:

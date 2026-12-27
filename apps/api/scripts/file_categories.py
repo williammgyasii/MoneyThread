@@ -33,6 +33,6 @@ def main(apply: bool) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Gives every user the starter categories and files their rows.")
     parser.add_argument("--apply", action="store_true")
     main(parser.parse_args().apply)

@@ -18,6 +18,18 @@ async function putBudget(request: APIRequestContext, categoryId: string, amount:
 
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 
+// The categories with no budget fold away once any other has one.
+async function openBudget(page: Page) {
+  await page.goto('/budget')
+  await unfold(page)
+}
+
+async function unfold(page: Page) {
+  const fold = page.getByRole('button', { name: /without a budget/ })
+  await expect(fold).toBeVisible({ timeout: 15_000 })
+  if ((await fold.getAttribute('aria-expanded')) === 'false') await fold.click()
+}
+
 // Puts `category`'s budget back as `before` had it, and checks every budgeted category matches `before` again.
 async function restore(request: APIRequestContext, before: Sheet, category: Line['category']) {
   const was = new Map(before.budgeted.map((line) => [line.category.id, line.amount!]))
@@ -48,6 +60,7 @@ test.describe('Group 1: he sets a budget and sees it against the month', () => {
     if (info.project.name !== 'phone') await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Budget' }).click()
 
     await expect(page.getByRole('heading', { level: 1, name: 'Budget' })).toBeVisible()
+    await unfold(page)
     const row = region(page, 'Not budgeted').getByRole('listitem', { name: chosen.category.name, exact: true })
     await expect(row).toContainText(usd(chosen.actual))
     await page.screenshot({ path: `e2e/results/budgets-page-${info.project.name}.png`, fullPage: true })
@@ -55,7 +68,7 @@ test.describe('Group 1: he sets a budget and sees it against the month', () => {
 
   test('WHEN he sets 300 on his biggest expense THEN it moves into Expenses as spent of $300.00, and stays after a reload', async ({ page }, info) => {
     test.skip(info.project.name === 'phone', 'changes data; runs once, on the wide screen')
-    await page.goto('/budget')
+    await openBudget(page)
     await page.getByRole('button', { name: `Set budget for ${chosen.category.name}`, exact: true }).click()
     await page.getByRole('textbox', { name: `Budget for ${chosen.category.name}`, exact: true }).fill('300')
     await page.getByRole('button', { name: 'Save' }).click()
@@ -79,6 +92,7 @@ test.describe('Group 1: he sets a budget and sees it against the month', () => {
 
     await page.getByRole('button', { name: `Change budget for ${chosen.category.name}`, exact: true }).click()
     await page.getByRole('button', { name: 'Clear budget' }).click()
+    await unfold(page)
     await expect(region(page, 'Not budgeted').getByRole('listitem', { name: chosen.category.name, exact: true })).toBeVisible()
   })
 
@@ -88,7 +102,7 @@ test.describe('Group 1: he sets a budget and sees it against the month', () => {
     page.on('request', (request) => {
       if (request.method() === 'PUT') puts.push(request.url())
     })
-    await page.goto('/budget')
+    await openBudget(page)
     await page.getByRole('button', { name: `Set budget for ${chosen.category.name}`, exact: true }).click()
     await page.getByRole('textbox', { name: `Budget for ${chosen.category.name}`, exact: true }).fill('0')
     await page.getByRole('button', { name: 'Save' }).click()
@@ -142,7 +156,7 @@ test.describe('Group 3: a new budget is prefilled', () => {
     const chosen = biggestExpense(await sheetOf(request))
 
     expect(Number(chosen.suggested)).toBeGreaterThanOrEqual(Math.ceil(Number(chosen.actual)))
-    await page.goto('/budget')
+    await openBudget(page)
     await page.getByRole('button', { name: `Set budget for ${chosen.category.name}`, exact: true }).click()
 
     await expect(page.getByRole('textbox', { name: `Budget for ${chosen.category.name}`, exact: true })).toHaveValue(String(Number(chosen.suggested)))
@@ -173,13 +187,14 @@ test.describe('Group 4: he steps between months', () => {
     const title = lastMonth.toLocaleString('en-US', { month: 'long', year: 'numeric' })
 
     await page.goto('/budget')
-    await expect(page.getByRole('button', { name: 'Next month' })).toBeDisabled()
-    await page.getByRole('button', { name: 'Previous month' }).click()
+    const months = page.getByRole('radiogroup', { name: 'Month' }).getByRole('radio')
+    await expect(months.first()).toBeChecked()
+    await months.nth(1).click()
     await expect(page).toHaveURL(new RegExp(`/budget\\?month=${monthParam}$`))
-    await expect(page.getByRole('heading', { level: 2, name: title })).toBeVisible()
+    await expect(region(page, title)).toBeVisible()
     await page.reload()
 
-    await expect(page.getByRole('heading', { level: 2, name: title })).toBeVisible()
+    await expect(region(page, title)).toBeVisible()
     const meter = region(page, 'Expenses').getByRole('listitem', { name: chosen.category.name, exact: true }).getByRole('meter')
     await expect(meter).toHaveAttribute('data-standing', /^(on_track|over)$/)
     await expect(page.getByRole('meter').and(page.locator('[data-standing="ahead"]'))).toHaveCount(0)

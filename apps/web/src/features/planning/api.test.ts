@@ -22,6 +22,7 @@ const goodStream = {
   direction: 'outflow',
   description: 'NETFLIX.COM',
   merchant_name: 'Netflix',
+  shown_name: 'Netflix',
   frequency: 'MONTHLY',
   average_amount: '-15.49',
   monthly_amount: '-15.49',
@@ -32,6 +33,8 @@ const goodStream = {
   ask: false,
   cancelled: false,
   category_id: null,
+  yours: false,
+  purpose: null,
 }
 
 function answer(body: unknown) {

@@ -204,26 +204,24 @@ function money(text: string) {
   return Number(text.replace(/[^0-9.-]/g, ''))
 }
 
-test('WHEN you pick Money out THEN only money out shows, a chip names it, and removing the chip brings everything back', async ({ page }) => {
+test('WHEN you pick the Expenses tab THEN only money out shows, without moves between accounts, and All brings everything back', async ({ page }) => {
   const first = page.waitForResponse((response) => isTransactionsPage(response, 'page_size=50'))
   await page.goto('/transactions')
   const everything = (await (await first).json()) as Page50
   await expect(rows(page)).toHaveCount(50)
 
   const out = page.waitForResponse((response) => isTransactionsPage(response, 'direction=out'))
-  await page.getByRole('button', { name: 'Type' }).click()
-  await page.getByRole('menu').getByRole('menuitemradio', { name: 'Money out' }).click()
+  await page.getByRole('tab', { name: 'Expenses' }).click()
   const outPage = (await (await out).json()) as Page50
-  await page.keyboard.press('Escape')
 
   await expect(page).toHaveURL(/direction=out/)
   await settled(page)
   expect(outPage.total).toBeLessThan(everything.total)
   expect((await amounts(page)).filter((amount) => amount >= 0)).toEqual([])
   const chips = page.getByRole('list', { name: 'Active filters' })
-  await expect(chips.getByText('Money out')).toBeVisible()
+  await expect(chips.getByText('No moves between my accounts')).toBeVisible()
 
-  await chips.getByRole('button', { name: 'Remove Money out' }).click()
+  await page.getByRole('tab', { name: 'All' }).click()
   await expect(page).toHaveURL(/\/transactions$/)
   await expect(page.getByText(`50 of ${everything.total.toLocaleString()} transactions`)).toBeVisible()
 })
@@ -298,10 +296,10 @@ test('WHEN money moved between your own accounts THEN the row says where, and it
   await page.goto(`/transactions?category=${own.id}`)
   await expect(rows(page).first()).toBeVisible()
 
-  const moved = rows(page).filter({ hasText: /To .+/ }).first()
+  const moved = rows(page).filter({ has: page.getByText(/^To .+••/) }).first()
   await expect(moved).toBeVisible()
-  const label = (await moved.getByText(/^To /).first().textContent())!
-  await moved.getByText(/^To /).first().click()
+  const label = (await moved.getByText(/^To .+••/).first().textContent())!
+  await moved.getByText(/^To .+••/).first().click()
   const sheet = page.getByRole('dialog')
   await expect(sheet.getByRole('group', { name: 'Transfer' })).toHaveText(new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   const firstUrl = page.url()

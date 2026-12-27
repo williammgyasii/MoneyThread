@@ -69,6 +69,8 @@ class TransactionView:
     authorized_date: dt.date | None
     name: str
     merchant_name: str | None
+    # The merchant, else the bank's text: what every page calls the row.
+    shown_name: str
     amount: Decimal
     iso_currency_code: str | None
     category: str | None

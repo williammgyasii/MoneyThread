@@ -554,6 +554,7 @@ async def test_when_transactions_are_paged_then_each_page_says_where_it_came_fro
         "authorized_date": None,
         "name": "Uber 063015 SF**POOL**",
         "merchant_name": "Uber",
+        "shown_name": "Uber",
         "amount": "-12.50",
         "iso_currency_code": "USD",
         "plaid_category": "TRANSPORTATION",

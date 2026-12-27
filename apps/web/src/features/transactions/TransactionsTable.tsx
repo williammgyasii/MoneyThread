@@ -39,7 +39,7 @@ const columnsFor = (onPick: OnPick) => column.columns([
     sortDescFirst: true,
     cell: ({ row }) => <When transaction={row.original} />,
   }),
-  column.accessor((transaction) => transaction.merchant_name ?? transaction.name, {
+  column.accessor((transaction) => transaction.shown_name, {
     id: 'name',
     header: 'Description',
     sortDescFirst: false,
@@ -123,7 +123,7 @@ function When({ transaction }: { transaction: Transaction }) {
 }
 
 function Description({ transaction, isNew }: { transaction: Transaction; isNew: boolean }) {
-  const shown = transaction.merchant_name ?? transaction.name
+  const shown = transaction.shown_name
   const transfer = transferLabel(transaction)
   return (
     <span className="flex min-w-0 items-center gap-2.5">

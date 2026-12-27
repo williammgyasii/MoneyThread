@@ -2,10 +2,11 @@ import datetime as dt
 from dataclasses import replace
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Connection, Date, Row, Select, Subquery, and_, bindparam, cast, func, literal_column, not_, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, Connection, Date, Row, Select, Subquery, and_, bindparam, case, cast, exists, func, literal_column, not_, or_, select, tuple_, update
 
 from moneythread.categories.models import Filing, RowToFile
-from moneythread.platform.tables import accounts, bank_links, categories, recurring_stream_transactions, transactions
+from moneythread.payers.naming import match_name, shown_name
+from moneythread.platform.tables import accounts, bank_links, categories, recurring_marks, recurring_stream_transactions, transactions
 from moneythread.transactions.models import (
     OWN_TRANSFERS,
     CategoryCount,
@@ -28,7 +29,8 @@ from moneythread.transactions.models import (
     TransferSide,
 )
 
-SHOWN_NAME = func.lower(func.coalesce(transactions.c.merchant_name, transactions.c.name))
+SHOWN = shown_name(transactions.c.merchant_name, transactions.c.name, transactions.c.payer_key, bank_links.c.user_id)
+SHOWN_NAME = func.lower(SHOWN)
 # Accounts whose balance moves with each transaction; an investment's moves with the market, a loan's with interest.
 BALANCED_ACCOUNT_TYPES = ("depository", "credit")
 
@@ -214,6 +216,7 @@ def _view_columns(balances: Subquery) -> list[ColumnElement]:
         transactions.c.authorized_date,
         transactions.c.name,
         transactions.c.merchant_name,
+        SHOWN.label("shown_name"),
         transactions.c.amount,
         transactions.c.iso_currency_code,
         transactions.c.category,
@@ -354,17 +357,32 @@ def _matching(user_id: UUID, query: TransactionQuery) -> list[ColumnElement[bool
     conditions.append(transactions.c.deleted_at.is_not(None) if query.deleted else not_deleted())
     if query.stream_id is not None:
         in_stream = select(recurring_stream_transactions.c.plaid_transaction_id).where(recurring_stream_transactions.c.stream_id == query.stream_id)
-        conditions.append(transactions.c.plaid_transaction_id.in_(in_stream))
+        his_mark = exists().where(recurring_marks.c.id == query.stream_id, recurring_marks.c.user_id == user_id, in_mark())
+        conditions.append(or_(transactions.c.plaid_transaction_id.in_(in_stream), his_mark))
     return conditions
 
 
 def _letters_match(search: str) -> ColumnElement[bool]:
-    """The search box's own test: the words appear in the bank's name, the merchant or his note. Null, not false, for
-    a row whose merchant and note are both empty."""
+    """The search box's own test: the words appear in the bank's name, the merchant, the name it shows under (a payer
+    he named) or his note. Null, not false, for a row whose merchant and note are both empty."""
     return or_(
         transactions.c.name.icontains(search, autoescape=True),
+        SHOWN.icontains(search, autoescape=True),
         transactions.c.merchant_name.icontains(search, autoescape=True),
         transactions.c.note.icontains(search, autoescape=True),
+    )
+
+
+def direction_of(amount: ColumnElement) -> ColumnElement[str]:
+    """Plaid's words for money in and money out."""
+    return case((amount > 0, "inflow"), else_="outflow")
+
+
+def in_mark() -> ColumnElement[bool]:
+    """The row has the name and direction of a payment he marked as recurring."""
+    return and_(
+        recurring_marks.c.match_name == match_name(transactions.c.merchant_name, transactions.c.name, transactions.c.payer_key),
+        recurring_marks.c.direction == direction_of(transactions.c.amount),
     )
 
 
@@ -470,14 +488,15 @@ def money_by_day(connection: Connection, user_id: UUID, query: TransactionQuery)
 
 
 def top_merchants(connection: Connection, user_id: UUID, category_id: UUID, months: tuple[dt.date, ...], *, keep: int) -> list[MerchantTotal]:
-    """The `keep` merchants a category's settled rows add up to most, as the table names a row (merchant, else the
-    bank's description); the same name in another case is the same merchant."""
-    total = func.sum(transactions.c.amount)
+    """The `keep` merchants a category's settled rows add up to most, as the table names a row; the same name in
+    another case is the same merchant."""
+    # Named first, then grouped: Postgres can't group by the name itself, since it looks up his answers.
+    named = _joined(select(SHOWN.label("name"), transactions.c.amount)).where(*_settled_in(user_id, category_id, months)).subquery()
+    total = func.sum(named.c.amount)
     statement = (
-        _joined(select(func.max(func.coalesce(transactions.c.merchant_name, transactions.c.name)), total, func.count()))
-        .where(*_settled_in(user_id, category_id, months))
-        .group_by(SHOWN_NAME)
-        .order_by(func.abs(total).desc(), SHOWN_NAME)
+        select(func.max(named.c.name), total, func.count())
+        .group_by(func.lower(named.c.name))
+        .order_by(func.abs(total).desc(), func.lower(named.c.name))
         .limit(keep)
     )
     return [MerchantTotal(name=row[0], total=row[1], count=row[2]) for row in connection.execute(statement)]

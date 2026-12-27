@@ -6,6 +6,7 @@ from sqlalchemy import Connection, and_, case, delete, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
 from moneythread.banks.models import AccountRecord, SyncChanges, TransactionRecord
+from moneythread.payers.cleaning import payer_key
 from moneythread.platform.tables import accounts, bank_links, transactions
 
 # Rows per insert: Postgres takes at most 65,535 parameters in one statement, and a row has about 22.
@@ -122,6 +123,7 @@ def _upsert_transactions(connection: Connection, account_ids: dict[str, UUID], u
             continue
         row = asdict(record)
         row["account_id"] = account_ids[row.pop("plaid_account_id")]
+        row["payer_key"] = payer_key(record.name)
         rows.append(row)
     for start in range(0, len(rows), UPSERT_BATCH):
         statement = insert(transactions).values(rows[start : start + UPSERT_BATCH])
@@ -129,7 +131,7 @@ def _upsert_transactions(connection: Connection, account_ids: dict[str, UUID], u
         connection.execute(
             statement.on_conflict_do_update(
                 index_elements=[transactions.c.plaid_transaction_id],
-                set_={**{name: excluded[name] for name in UPDATED_FROM_PLAID}, "updated_at": func.now()},
+                set_={**{name: excluded[name] for name in UPDATED_FROM_PLAID}, "payer_key": excluded.payer_key, "updated_at": func.now()},
                 where=and_(
                     transactions.c.account_id == excluded.account_id,
                     tuple_(*(transactions.c[name] for name in UPDATED_FROM_PLAID)).is_distinct_from(

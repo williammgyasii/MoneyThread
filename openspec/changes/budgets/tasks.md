@@ -38,7 +38,7 @@ Web:
 
 - [ ] 5.1 Income received is the money that has landed; a paycheck still to come is shown as expected, never added
       to what he has. Recurring's projection (Plaid's next date stepped by frequency) is for planning ahead only
-- [ ] 5.2 Expected income for the month from his recurring pay (e.g. weekly First Choice → 4 or 5 paydays)
+- [ ] 5.2 Expected income for the month from his recurring pay (e.g. weekly North Harbor → 4 or 5 paydays)
 
 ## Ship
 

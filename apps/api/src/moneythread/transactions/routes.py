@@ -263,6 +263,7 @@ def transaction_row_json(transaction: TransactionView) -> dict:
         "authorized_date": transaction.authorized_date.isoformat() if transaction.authorized_date else None,
         "name": transaction.name,
         "merchant_name": transaction.merchant_name,
+        "shown_name": transaction.shown_name,
         "amount": money(transaction.amount),
         "iso_currency_code": transaction.iso_currency_code,
         "category": filed_json(transaction.filed) if transaction.filed else None,

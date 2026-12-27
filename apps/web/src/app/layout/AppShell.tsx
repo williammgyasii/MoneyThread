@@ -4,6 +4,7 @@ import { useGetLedgerQuery } from '@/features/accounts/api'
 import { useGetMeQuery, useSyncBanksMutation, useUnlinkBankMutation } from '@/features/banks/api'
 import { ReconnectBanks } from '@/features/banks/ReconnectBanks'
 import type { BankLink, Refreshed } from '@/features/banks/schemas'
+import { PayerBar } from '@/features/payers/PayerBar'
 import { notice } from '@/lib/ui'
 import { Sidebar } from './Sidebar'
 import type { ShellContext } from './useShell'
@@ -55,6 +56,7 @@ export function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-28 pt-3 md:px-6 md:pb-10 md:pt-6">
           <ReconnectBanks bankLinks={ledger?.bank_links ?? []} canReconnect={!locked} onReconnected={refresh} onError={setMessage} />
+          {linked && <PayerBar />}
 
           {message && (
             <p role="status" className={`${notice} mb-4`}>

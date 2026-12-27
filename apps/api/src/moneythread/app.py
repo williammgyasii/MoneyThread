@@ -11,6 +11,7 @@ from moneythread.banks.plaid_client import PlaidError
 from moneythread.health import routes as health_routes
 from moneythread.home import routes as home_routes
 from moneythread.meaning import routes as meaning_routes
+from moneythread.payers import routes as payers_routes
 from moneythread.planning import routes as planning_routes
 from moneythread.platform import logs
 from moneythread.transactions import routes as transactions_routes
@@ -40,4 +41,5 @@ def create_app() -> FastAPI:
     app.include_router(transactions_routes.router)
     app.include_router(categories_routes.router)
     app.include_router(budgets_routes.router)
+    app.include_router(payers_routes.router)
     return app

@@ -26,6 +26,8 @@ class RecurringStreamView:
     direction: str
     description: str
     merchant_name: str | None
+    # The merchant, else the bank's text: what every page calls the stream.
+    shown_name: str
     frequency: str
     average_amount: Decimal
     monthly_amount: Decimal | None
@@ -42,6 +44,41 @@ class RecurringStreamView:
     ask: bool = False
     # His category its rows would be filed in.
     category_id: UUID | None = None
+    # He marked it himself, as against Plaid spotting it.
+    yours: bool = False
+    # What it's for, in his words.
+    purpose: str | None = None
+
+
+@dataclass(frozen=True)
+class Mark:
+    """A name he said is recurring, from the payment he marked."""
+
+    id: UUID
+    direction: str
+    frequency: str
+    started_on: dt.date
+    started_amount: Decimal
+    purpose: str | None
+    stopped: bool
+    cancelled: bool
+
+
+@dataclass(frozen=True)
+class Payment:
+    """One of his rows with a mark's name."""
+
+    id: UUID
+    date: dt.date
+    amount: Decimal
+    account_name: str
+    description: str
+    merchant_name: str | None
+    shown_name: str
+    iso_currency_code: str | None
+    category: str | None
+    category_detailed: str | None
+    category_id: UUID | None
 
 
 @dataclass(frozen=True)

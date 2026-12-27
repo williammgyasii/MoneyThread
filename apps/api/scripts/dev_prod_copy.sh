@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 # Wrangler reads .env.<env> over .env; it is gitignored and only lives while the API runs.
 secrets=.env.prodcopy
-proxy_port=15433
+proxy_port=25433  # not 154xx: the Deliver Early Aspire stack listens there
 wrangler_pid=
 proxy_pid=
 stop() {

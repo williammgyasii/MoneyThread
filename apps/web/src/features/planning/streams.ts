@@ -1,9 +1,9 @@
 import type { FiledCategory } from '@/features/categories/schemas'
 import { formatDay } from '@/lib/dates'
 import { formatAmount } from '@/lib/money'
-import type { RecurringStream } from './schemas'
+import type { Recurring, RecurringStream } from './schemas'
 
-const FREQUENCY_LABELS: Record<string, string> = {
+export const FREQUENCY_LABELS: Record<string, string> = {
   WEEKLY: 'Weekly',
   BIWEEKLY: 'Every 2 weeks',
   SEMI_MONTHLY: 'Twice a month',
@@ -13,7 +13,11 @@ const FREQUENCY_LABELS: Record<string, string> = {
 
 export const frequencyLabel = (frequency: string) => FREQUENCY_LABELS[frequency] ?? 'Irregular'
 
-export const streamName = (stream: RecurringStream) => stream.merchant_name ?? stream.description
+/** The recurring payment a row belongs to: the same name, going the same way. */
+export function streamFor(recurring: Recurring | undefined, row: { shown_name: string; amount: string }): RecurringStream | undefined {
+  const direction = Number(row.amount) > 0 ? 'inflow' : 'outflow'
+  return recurring?.streams.find((stream) => stream.shown_name === row.shown_name && stream.direction === direction)
+}
 
 /** "-$40.00 · Weekly · next Dec 13", leaving out what Plaid can't say. */
 export function streamDetails(stream: RecurringStream): string {

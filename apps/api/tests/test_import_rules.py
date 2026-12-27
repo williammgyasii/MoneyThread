@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).parents[1] / "src" / "moneythread"
-AREAS = ["accounts", "banks", "budgets", "categories", "health", "home", "meaning", "planning", "transactions"]
+AREAS = ["accounts", "banks", "budgets", "categories", "health", "home", "meaning", "payers", "planning", "transactions"]
+
+# Pure code any store may build its rows or queries from, and why. Adding a line is a design decision.
+SHARED_EXPRESSIONS = {
+    "payers.cleaning": "every row and stream is saved with who sent or took the money",
+    "payers.naming": "every page calls a row or stream by the same name",
+}
 
 # Each place one area reads or writes another's tables, and why. Adding a line is a design decision.
 CROSS_AREA_STORES = {
@@ -23,7 +29,9 @@ CROSS_AREA_STORES = {
     ("categories.totals", "transactions.transactions_store"): "the Categories page adds up the rows filed in each category",
     ("home.spending", "transactions.transactions_store"): "Home's spending card adds up the same totals as the Categories page",
     ("home.totals_store", "transactions.transactions_store"): "Home's money in and out leave out the same own transfers and deleted rows as Transactions",
+    ("planning.marks_store", "transactions.transactions_store"): "what he marks as recurring is one of his rows, and its payments are rows with its name",
     ("planning.recurring_store", "transactions.transactions_store"): "a payment he deleted doesn't mark a recurring chip paid",
+    ("payers.payers_store", "transactions.transactions_store"): "a payer is asked about from the same rows Transactions lists, own transfers left out",
     ("home.calendar", "planning.liabilities_store"): "the calendar shows when bills are due",
     ("home.dashboard", "accounts.accounts_store"): "net worth adds up the accounts' balances",
     ("home.net_worth_history", "accounts.accounts_store"): "the history walks back from today's balances",
@@ -99,7 +107,7 @@ def test_models_and_stores_never_reach_up_to_routes_or_use_cases():
         if not (name.endswith(".models") or is_store(name)):
             continue
         for target in imported_modules(path):
-            allowed = target.endswith(".models") or is_store(target) or target.startswith("platform.")
+            allowed = target.endswith(".models") or is_store(target) or target.startswith("platform.") or target in SHARED_EXPRESSIONS
             assert allowed, f"{name} imports {target}"
 
 

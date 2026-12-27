@@ -40,8 +40,8 @@ export function FilteredRows({ label, filters, empty }: { label: string; filters
           {transactions.map((transaction) => (
             <TableRow key={transaction.id}>
               <TableCell className="text-xs text-ink-muted">{formatDay(transaction.date)}</TableCell>
-              <TableCell className="max-w-0 truncate" title={transaction.merchant_name ?? transaction.name}>
-                {transaction.merchant_name ?? transaction.name}
+              <TableCell className="max-w-0 truncate" title={transaction.shown_name}>
+                {transaction.shown_name}
               </TableCell>
               <TableCell className="max-w-0 truncate text-xs text-ink-muted" title={accountLabel(transaction.account)}>
                 {accountLabel(transaction.account)}
@@ -52,7 +52,7 @@ export function FilteredRows({ label, filters, empty }: { label: string; filters
               <TableCell className="px-1">
                 <Link
                   to={`/transactions?t=${transaction.id}`}
-                  aria-label={`Go to transaction ${transaction.merchant_name ?? transaction.name}`}
+                  aria-label={`Go to transaction ${transaction.shown_name}`}
                   title="Go to transaction"
                   className={quietButton}
                 >

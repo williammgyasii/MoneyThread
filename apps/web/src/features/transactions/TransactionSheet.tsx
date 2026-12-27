@@ -71,7 +71,7 @@ function SheetBody({ id, row, onOpen, bankLinks, onPick }: BodyProps) {
     )
   }
 
-  const name = shown.merchant_name ?? shown.name
+  const name = shown.shown_name
   return (
     <>
       <SheetHeader className="gap-4 border-b border-line p-6">

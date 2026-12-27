@@ -19,13 +19,13 @@ test('WHEN a row opens THEN the sheet says when MoneyThread first saw it and whe
   await page.screenshot({ path: `e2e/results/freshness-sheet-${info.project.name}.png` })
 })
 
-test('WHEN Accounts opens THEN each bank Plaid has reached says how long ago', async ({ page }, info) => {
+test('WHEN an account opens THEN it says how long ago Plaid reached its bank', async ({ page }, info) => {
   const ledgerResponse = page.waitForResponse((response) => isPath('/api/ledger')(new URL(response.url())))
   await page.goto('/accounts')
   const ledger = (await (await ledgerResponse).json()) as Ledger
-  const reached = ledger.bank_links.filter((bank) => bank.plaid_checked_at !== null).length
 
-  expect(reached).toBeGreaterThan(0)
-  await expect(page.getByText(/^Plaid checked (just now|\d+ min ago|\d+ h ago|\d+ days? ago)$/)).toHaveCount(reached)
+  expect(ledger.bank_links.some((bank) => bank.plaid_checked_at !== null)).toBe(true)
+  await page.getByRole('region', { name: 'Cash', exact: true }).getByRole('button').first().click()
+  await expect(page.getByRole('dialog').getByText(/Plaid checked (just now|\d+ min ago|\d+ h ago|\d+ days? ago)/)).toBeVisible()
   await page.screenshot({ path: `e2e/results/freshness-accounts-${info.project.name}.png` })
 })

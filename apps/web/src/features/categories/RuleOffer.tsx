@@ -6,7 +6,7 @@ import { ruleFromRow } from './rules'
 import type { FiledCategory } from './schemas'
 
 type Props = {
-  row: { name: string; merchant_name: string | null }
+  row: { name: string; merchant_name: string | null; shown_name: string }
   category: FiledCategory
   onClose: () => void
 }
@@ -38,7 +38,7 @@ export function RuleOffer({ row, category, onClose }: Props) {
   return (
     <div className={cn(panel, 'mb-4 flex flex-wrap items-center justify-between gap-3 py-2.5')}>
       <p className={muted}>
-        Filed {row.merchant_name ?? row.name} in {category.name}.
+        Filed {row.shown_name} in {category.name}.
       </p>
       <div className="flex gap-2">
         <button type="button" className={quietButton} onClick={onClose}>

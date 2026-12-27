@@ -192,6 +192,20 @@ async def test_when_recurring_streams_come_back_then_they_are_listed_with_monthl
     assert (recurring.monthly_in, recurring.monthly_out) == (Decimal("5416.67"), Decimal("-15.49"))
 
 
+async def test_each_stream_carries_the_name_to_show_the_merchant_or_else_the_banks_text(database, new_user):
+    user = await new_user()
+    bank, token_cipher, account_id, _ = await a_bank_with_a_card(database, user)
+    streams = RecurringStreams(
+        inflow=[plaid_stream(f"pay-{account_id}", account_id=account_id, amount=-2500, description="PAYROLL ACME", merchant_name=None)],
+        outflow=[plaid_stream(f"netflix-{account_id}", account_id=account_id, amount=15.49)],
+    )
+
+    await sync_bank_links(resync(recurring=streams), token_cipher, database, [bank], live_balances=True)
+
+    recurring = await load_recurring(database, user)
+    assert [s.shown_name for s in recurring.streams] == ["PAYROLL ACME", "Netflix"]
+
+
 async def test_when_a_stream_is_a_card_payment_then_it_is_left_out_of_recurring_and_its_totals(database, new_user):
     user = await new_user()
     bank, token_cipher, account_id, _ = await a_bank_with_a_card(database, user)

@@ -16,6 +16,8 @@ export const transactionSchema = z.object({
   authorized_date: z.iso.date().nullable(),
   name: z.string(),
   merchant_name: z.string().nullable(),
+  // The merchant, else the bank's text: what every page calls the row.
+  shown_name: z.string(),
   amount: money,
   iso_currency_code: z.string().nullable(),
   // His category; null until the row is first filed (just after a sync).

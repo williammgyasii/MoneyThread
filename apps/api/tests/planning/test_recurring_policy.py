@@ -132,7 +132,7 @@ TRANSFER_CATEGORIES = frozenset({TRANSFERS})
 
 def view(name: str, status: str, answer: bool | None, category_id: UUID | None = None) -> RecurringStreamView:
     return RecurringStreamView(
-        id=uuid4(), account_name="Plaid Checking", direction="outflow", description=name.upper(), merchant_name=name,
+        id=uuid4(), account_name="Plaid Checking", direction="outflow", description=name.upper(), merchant_name=name, shown_name=name,
         frequency="WEEKLY", average_amount=Decimal("-40.00"), monthly_amount=None, iso_currency_code="USD",
         last_date=date(2026, 12, 6), predicted_next_date=date(2026, 12, 13), category=None, category_detailed=None,
         status=status, answer=answer, category_id=category_id,

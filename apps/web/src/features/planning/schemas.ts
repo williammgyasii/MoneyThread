@@ -24,6 +24,8 @@ export const recurringStreamSchema = z.object({
   direction: z.enum(['inflow', 'outflow']),
   description: z.string(),
   merchant_name: z.string().nullable(),
+  // The merchant, else the bank's text: what every page calls the stream.
+  shown_name: z.string(),
   frequency: z.string(),
   average_amount: money,
   monthly_amount: money.nullable(),
@@ -37,6 +39,10 @@ export const recurringStreamSchema = z.object({
   cancelled: z.boolean(),
   // His category its rows are filed in.
   category_id: z.string().nullable(),
+  // He marked it himself, as against Plaid spotting it.
+  yours: z.boolean(),
+  // What it's for, in his words.
+  purpose: z.string().nullable(),
 })
 
 export const recurringSchema = z.object({

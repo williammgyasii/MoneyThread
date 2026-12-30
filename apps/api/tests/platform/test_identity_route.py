@@ -1,3 +1,5 @@
+from dataclasses import replace
+import inspect
 from types import SimpleNamespace
 import uuid
 
@@ -7,7 +9,7 @@ import pytest
 
 from moneythread.app import create_app
 from moneythread.config import Settings
-from moneythread.deps import get_access_verifier, get_current_user, get_email, get_settings
+from moneythread.deps import get_access_verifier, get_account_email, get_current_user, get_email, get_settings
 from moneythread.platform.access_identity import AccessDenied
 from moneythread.platform.models import User
 
@@ -99,3 +101,24 @@ def test_when_the_dev_email_is_set_on_the_live_site_then_it_is_ignored():
     response = client(base_url="https://app.moneythread.org", dev_user_email="dev@example.com").get("/api/me")
 
     assert response.status_code == 401
+
+
+SHARED = replace(settings(), owner_email="owner@example.com", shared_emails=frozenset({"ama@example.com"}))
+
+
+@pytest.mark.parametrize("email", ["ama@example.com", "Ama@Example.com"])
+def test_when_the_owner_shares_his_account_with_someone_then_her_own_sign_in_opens_it(email):
+    assert get_account_email(email, SHARED) == "owner@example.com"
+
+
+@pytest.mark.parametrize("email", ["owner@example.com", "kofi@example.com", "ama@example.com.evil.com"])
+def test_when_the_account_is_not_shared_with_someone_then_they_are_only_themselves(email):
+    assert get_account_email(email, SHARED) == email
+
+
+def test_when_no_owner_is_named_then_nobody_opens_another_account():
+    assert get_account_email("ama@example.com", replace(SHARED, owner_email=None)) == "ama@example.com"
+
+
+def test_when_a_route_asks_who_it_is_then_it_goes_by_the_account_not_the_sign_in():
+    assert inspect.signature(get_current_user).parameters["email"].default.dependency is get_account_email

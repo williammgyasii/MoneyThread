@@ -63,7 +63,14 @@ async def get_email(
         raise HTTPException(401, "Sign in through Cloudflare Access") from error
 
 
-async def get_current_user(request: Request, email: str = Depends(get_email), database: Database = Depends(get_database)) -> User:
+def get_account_email(email: str = Depends(get_email), settings: Settings = Depends(get_settings)) -> str:
+    """Whose accounts this sign-in opens: the owner's for someone he shares them with, their own for anyone else."""
+    if settings.owner_email and email.lower() in settings.shared_emails:
+        return settings.owner_email
+    return email
+
+
+async def get_current_user(request: Request, email: str = Depends(get_account_email), database: Database = Depends(get_database)) -> User:
     normalized = email.lower()
     if normalized not in _users:
         _users[normalized] = await database.run(lambda connection: users_store.get_or_create(connection, normalized))

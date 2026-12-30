@@ -21,7 +21,7 @@
   "ai": { "binding": "AI" },
   "vectorize": [{ "binding": "VECTORIZE", "index_name": "moneythread-transactions" }],
 
-  // Secrets (PLAID_CLIENT_ID, PLAID_SECRET, TOKEN_ENCRYPTION_KEY) are set by the release
+  // Secrets (PLAID_CLIENT_ID, PLAID_SECRET, TOKEN_ENCRYPTION_KEY, SHARED_EMAILS) are set by the release
   // workflow, with Plaid's production secret; locally they come from apps/api/.env (sandbox).
   // PLAID_REDIRECT_URI must be listed under Allowed redirect URIs in the Plaid dashboard.
   "vars": {
@@ -31,6 +31,8 @@
     "PLAID_WEBHOOK_URL": "https://app.moneythread.org/api/plaid/webhook",
     "ACCESS_TEAM_DOMAIN": "sparkling-lab-3436.cloudflareaccess.com",
     "ACCESS_AUD": "006efd2dc922454b4b228777e5bb154b907c37ad585efb82f9e1ae24fc25c2fd",
+    // The people in the SHARED_EMAILS secret open this person's accounts (infra/access.tf lets them sign in).
+    "OWNER_EMAIL": "williammgyasii@gmail.com",
     "AI_SEARCH_ENABLED": "1",
     "VECTORIZE_INDEX": "moneythread-transactions",
     "AI_GATEWAY": "moneythread"

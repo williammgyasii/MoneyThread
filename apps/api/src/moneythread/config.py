@@ -21,6 +21,9 @@ class Settings:
     access_team_domain: str | None
     access_audience: str | None
     dev_user_email: str | None
+    # Whose accounts these are, and who else opens them with their own sign-in and every right he has.
+    owner_email: str | None = None
+    shared_emails: frozenset[str] = frozenset()
     # On for a laptop running against a copy of prod: its tokens are real, so linking and unlinking stay on the live site.
     bank_links_locked: bool = False
     # Where Plaid posts webhooks for banks linked from here; none on a laptop without a tunnel.
@@ -50,6 +53,10 @@ def _thinking(value: str | None) -> Thinking:
     raise ValueError(f"AI_COIN_THINKING must be low, medium or high, not {value}")
 
 
+def _emails(value: str | None) -> frozenset[str]:
+    return frozenset(email.strip().lower() for email in (value or "").split(",") if email.strip())
+
+
 def settings_from_env(env) -> Settings:
     """The Worker's vars and secrets (wrangler.jsonc, the release workflow, apps/api/.env locally)."""
     return Settings(
@@ -61,6 +68,8 @@ def settings_from_env(env) -> Settings:
         access_team_domain=_read(env, "ACCESS_TEAM_DOMAIN"),
         access_audience=_read(env, "ACCESS_AUD"),
         dev_user_email=_read(env, "DEV_USER_EMAIL"),
+        owner_email=(_read(env, "OWNER_EMAIL") or "").lower() or None,
+        shared_emails=_emails(_read(env, "SHARED_EMAILS")),
         bank_links_locked=_read(env, "LOCK_BANK_LINKS") == "1",
         plaid_webhook_url=_read(env, "PLAID_WEBHOOK_URL"),
         ai_search_enabled=_read(env, "AI_SEARCH_ENABLED") == "1",

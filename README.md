@@ -9,7 +9,8 @@ Ask questions about your money and see the transactions behind every number.
 | `infra` | Terraform: Neon (project, `main` and `dev` branches), Hyperdrive, Cloudflare Access |
 | `infra/bootstrap` | Terraform for the R2 bucket that holds `infra`'s state |
 
-Live at <https://app.moneythread.org>, behind Cloudflare Access (one email allowed).
+Live at <https://app.moneythread.org>, behind Cloudflare Access: the owner, and whoever he shares his accounts with
+(`SHARED_EMAILS`, a secret; they see and change what he can).
 
 ## Setup
 
@@ -56,13 +57,13 @@ git tag v0.2.0 && git push origin v0.2.0
 `release.yml` reruns the checks, applies Terraform (refusing any plan that deletes or replaces something,
 `scripts/assert-no-destroy.sh`), deploys the Worker and runs `scripts/smoke-check.sh`.
 
-CI secrets: `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (the R2 key
+CI secrets: `SHARED_EMAILS`, `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (the R2 key
 for Terraform state). The smoke check reads its Access service token from Terraform outputs.
 
 By hand, the same steps:
 
 ```bash
 set -a; source ~/.config/moneythread/infra.env; set +a
-terraform -chdir=infra plan          # then apply
+terraform -chdir=infra plan          # then apply; infra.env sets TF_VAR_shared_emails
 cd apps/api && npm run deploy        # builds the web app, deploys the Worker
 ```

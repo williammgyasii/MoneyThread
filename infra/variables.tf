@@ -11,6 +11,14 @@ variable "app_hostname" {
 }
 
 variable "owner_email" {
-  description = "The only person Cloudflare Access lets into the app."
+  description = "Whose accounts the app shows. Cloudflare Access lets in this person and shared_emails."
   type        = string
+}
+
+# From the SHARED_EMAILS secret, never terraform.tfvars: this repo is public. No default, so a plan without it
+# stops instead of quietly shutting someone out.
+variable "shared_emails" {
+  description = "Who else signs in to the owner's accounts, separated by commas."
+  type        = string
+  sensitive   = true
 }

@@ -65,3 +65,16 @@ def test_when_the_thinking_level_is_not_one_the_model_has_then_the_settings_are_
 
 def test_when_the_switch_holds_anything_but_1_then_search_by_meaning_is_off():
     assert settings_from_env(SimpleNamespace(AI_SEARCH_ENABLED="yes")).ai_search_enabled is False
+
+
+def test_when_the_account_is_shared_then_settings_carry_the_owner_and_everyone_it_is_shared_with():
+    settings = settings_from_env(SimpleNamespace(OWNER_EMAIL="Owner@example.com", SHARED_EMAILS="Ama@example.com, kofi@example.com,"))
+
+    assert settings.owner_email == "owner@example.com"
+    assert settings.shared_emails == {"ama@example.com", "kofi@example.com"}
+
+
+def test_when_nothing_says_otherwise_then_the_account_is_shared_with_nobody():
+    settings = settings_from_env(SimpleNamespace())
+
+    assert (settings.owner_email, settings.shared_emails) == (None, frozenset())

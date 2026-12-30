@@ -9,7 +9,10 @@ resource "cloudflare_zero_trust_access_policy" "owner" {
   account_id = var.cloudflare_account_id
   name       = "MoneyThread owner"
   decision   = "allow"
-  include    = [{ email = { email = var.owner_email } }]
+  include = [
+    for email in concat([var.owner_email], [for shared in split(",", var.shared_emails) : trimspace(shared) if trimspace(shared) != ""]) :
+    { email = { email = email } }
+  ]
 }
 
 resource "cloudflare_zero_trust_access_service_token" "smoke_check" {

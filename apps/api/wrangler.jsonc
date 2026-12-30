@@ -35,7 +35,10 @@
     "OWNER_EMAIL": "williammgyasii@gmail.com",
     "AI_SEARCH_ENABLED": "1",
     "VECTORIZE_INDEX": "moneythread-transactions",
-    "AI_GATEWAY": "moneythread"
+    "AI_GATEWAY": "moneythread",
+    // Coin, 50 questions a day between everyone who opens the account (the default in config.py).
+    "AI_COIN_ENABLED": "1",
+    "AI_COIN_THINKING": "medium"
   },
 
   // Syncs every linked bank once a day at 11:00 UTC (src/entry.py, scheduled): 6 am in New York, 7 am in summer.
@@ -62,7 +65,6 @@
         "AI_SEARCH_ENABLED": "1",
         "VECTORIZE_INDEX": "moneythread-transactions-local",
         "AI_GATEWAY": "moneythread-local",
-        // Coin, on the laptop only until its release (openspec/changes/coin/prod-plan.md).
         "AI_COIN_ENABLED": "1",
         // Test runs ask many; prod keeps the default of 50 a day.
         "AI_COIN_DAILY_QUESTIONS": "500"
@@ -85,7 +87,6 @@
         "AI_SEARCH_ENABLED": "1",
         "VECTORIZE_INDEX": "moneythread-transactions-local",
         "AI_GATEWAY": "moneythread-local",
-        // Coin, on the laptop only until its release (openspec/changes/coin/prod-plan.md).
         "AI_COIN_ENABLED": "1",
         // Test runs ask many; prod keeps the default of 50 a day.
         "AI_COIN_DAILY_QUESTIONS": "500",

@@ -2,14 +2,14 @@
 
 ## Migrations, in order
 
-- [ ] `0018_coin_questions`: a new, empty table (a count per person per day). Before the API that uses it; nothing
+- [x] `0018_coin_questions`: a new, empty table (a count per person per day). Before the API that uses it; nothing
       reads it while Coin is off. prod-copy: done 12-27. dev: with its next `alembic upgrade head`.
 
 ## Config and infra
 
-- [ ] `AI_COIN_ENABLED` stays absent from the top-level `vars` in `apps/api/wrangler.jsonc` at ship, so Coin is off
+- [x] `AI_COIN_ENABLED` stays absent from the top-level `vars` in `apps/api/wrangler.jsonc` at ship, so Coin is off
       on prod (`/api/me` says `"coin": false`, `POST /api/coin` answers 404). On for `dev` and `prodcopy` since 12-12.
-- [ ] Turning it on is adding `"AI_COIN_ENABLED": "1"` to the top-level `vars` and releasing. William decides when.
+- [x] Turning it on is adding `"AI_COIN_ENABLED": "1"` to the top-level `vars` and releasing. William decides when.
 - `AI_COIN_DAILY_QUESTIONS` is not set on prod: 50 a day, the default. The laptop's 500 is for test runs.
 - Nothing new to bind: Coin uses the `AI` binding and the `moneythread` AI Gateway search by meaning already has.
 

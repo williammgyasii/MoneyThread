@@ -140,7 +140,9 @@ wrong at some point, which is why the fix went into the tools and not the level.
 A question used to cost about 170 neurons. It costs more now because the instructions are longer and the totals carry
 payments, and both are sent again on every turn.
 
+**Picked: `medium`** (12-30). William tried Coin on it and said it's fine to ship; on for prod the same day.
+
 ## Migration Plan
 
-No data changes. It ships with the next release; Coin stays off on prod until William turns it on. Rollback is the
+No data changes. It ships with the next release; Coin was switched on for prod on 12-30. Rollback is the
 previous release.

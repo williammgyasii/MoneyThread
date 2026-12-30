@@ -6,9 +6,9 @@ None in this change. The `coin` change's `0018_coin_questions` still goes first 
 
 ## Config and infra
 
-- [ ] `AI_COIN_THINKING` in the top-level `vars` of `apps/api/wrangler.jsonc`, only if task 4.2 picks something other
+- [x] `AI_COIN_THINKING` in the top-level `vars` of `apps/api/wrangler.jsonc`, only if task 4.2 picks something other
       than the default.
-- [ ] `AI_COIN_ENABLED` stays absent at ship. Turn Coin on only after this change is live.
+- [x] `AI_COIN_ENABLED` stays absent at ship. Turn Coin on only after this change is live.
 
 ## Deploy order
 

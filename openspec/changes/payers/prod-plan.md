@@ -4,13 +4,13 @@ Prod is untouched while building. Each line is ticked at the release, in order.
 
 ## Migrations, in order
 
-- [ ] `0016_payers`: adds `transactions.payer_key` and `recurring_streams.payer_key` (nullable text, no rewrite of
+- [x] `0016_payers`: adds `transactions.payer_key` and `recurring_streams.payer_key` (nullable text, no rewrite of
       existing rows) and creates `payer_answers`. Run by `release.yml` ("Migrate the database") before the Worker
       deploys. Dev: done 12-13. prod-copy: done 12-13.
 
 ## Data
 
-- [ ] Backfill, by hand, right after the release's deploy, from `apps/api`, with prod's `DATABASE_URL`
+- [x] Backfill, by hand, right after the release's deploy, from `apps/api`, with prod's `DATABASE_URL`
       (`terraform -chdir=infra output -raw database_url`, never printed):
       1. `PYTHONPATH=src uv run python scripts/fill_payer_keys.py` (dry run; counts only)
       2. `PYTHONPATH=src uv run python scripts/fill_payer_keys.py --apply`
@@ -32,11 +32,11 @@ leaves prod working.
 
 ## Checks after
 
-- [ ] `alembic current` reads `0016 (head)`.
-- [ ] The backfill's second dry run writes 0.
-- [ ] Read-only, counts only: `select count(*) from transactions where payer_key is null` is 0 (rows synced since
+- [x] `alembic current` reads `0016 (head)`.
+- [x] The backfill's second dry run writes 0.
+- [x] Read-only, counts only: `select count(*) from transactions where payer_key is null` is 0 (rows synced since
       the deploy already carry it).
-- [ ] The smoke check passes (`release.yml`).
+- [x] The smoke check passes (`release.yml`).
 - [ ] In the app: the bar asks about North Harbor (on prod-copy it was the one suggestion, with four spellings);
       Transactions, search and Recurring show the names as before until he answers.
 

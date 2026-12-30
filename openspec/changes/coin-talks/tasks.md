@@ -71,14 +71,14 @@ API:
 Web:
 - [x] 3.5 `chat` in the schema; a chat reply shows words only. Verify: `CoinPanel` test
 - [x] 3.6 Playwright: a reply to Coin's question shows no example questions. Verify: `coin.e2e.ts`
-- [ ] 3.7 `coin_voice.py --save after`, compared with `before`. Verify: **William reads the ten pairs** and says which
+- [x] 3.7 `coin_voice.py --save after`, compared with `before`. Verify: **William reads the ten pairs** and says which
       he prefers; the instructions are tuned until he is happy
 
 ## 4. Coin thinks
 
 - [x] 4.1 `AI_COIN_THINKING` reaches the model; anything but `low`, `medium` or `high` is refused at start. Verify:
       `test_config.py`, `test_asking.py`
-- [ ] 4.2 The scored test and the ten questions on `low` and `medium`: score, slowest answer, neurons a question, any
+- [x] 4.2 The scored test and the ten questions on `low` and `medium`: score, slowest answer, neurons a question, any
       answer cut short. Verify: a table in `design.md`; **William picks the level**
 
 ## 5. Ship

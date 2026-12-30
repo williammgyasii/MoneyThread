@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from moneythread.coin import instructions
+from moneythread.coin.models import Earlier
 from moneythread.platform.chat_stream import ToolCalls
 
 # How the API writes money (platform.money_json): two decimals, no sign but minus.
@@ -26,12 +27,12 @@ def opening(
     today: dt.date,
     *,
     page_words: str | None = None,
-    earlier: list[tuple[str, str]] | None = None,
+    earlier: list[Earlier] | None = None,
 ) -> list[dict]:
-    """The instructions, the earlier turns (question, answer) oldest first, then the question."""
+    """The instructions, the earlier turns oldest first, then the question."""
     messages = [{"role": "system", "content": instructions.system(today, page_words)}]
-    for asked, answered in earlier or []:
-        messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": answered}]
+    for turn in earlier or []:
+        messages += [{"role": "user", "content": turn.question}, {"role": "assistant", "content": turn.answer}]
     return [*messages, {"role": "user", "content": question}]
 
 

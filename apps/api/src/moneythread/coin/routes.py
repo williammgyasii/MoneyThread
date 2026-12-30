@@ -2,6 +2,7 @@ import dataclasses
 import datetime as dt
 import json
 from collections.abc import AsyncIterator
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -10,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from moneythread.categories.listing import load_categories
 from moneythread.coin import asks_store
 from moneythread.coin.asking import ask
-from moneythread.coin.models import Done, Event, Step, Text
+from moneythread.coin.models import Done, Earlier, Event, Step, Text
 from moneythread.coin.page import Page, page_words, read_page
 from moneythread.coin.tools.tool import ToolContext
 from moneythread.config import Settings
@@ -39,6 +40,8 @@ class EarlierTurn(BaseModel):
 
     question: str = Field(max_length=500)
     answer: str = Field(max_length=2000)
+    # The amounts that answer was warned about.
+    unmatched: list[Annotated[str, Field(max_length=40)]] = Field(default=[], max_length=50)
 
 
 class Question(BaseModel):
@@ -97,8 +100,10 @@ async def post_coin(
         meaning=meaning_tools(env, settings),
     )
     words = page_words(page, await _category_names(database, user, page)) if page else None
-    earlier = [(turn.question, turn.answer) for turn in body.earlier]
-    events = ask(context, chat, settings.ai_coin_model, body.question, page=page, page_words=words, earlier=earlier)
+    earlier = [Earlier(turn.question, turn.answer, tuple(turn.unmatched)) for turn in body.earlier]
+    events = ask(
+        context, chat, settings.ai_coin_model, body.question, page=page, page_words=words, earlier=earlier, thinking=settings.ai_coin_thinking
+    )
     # The first event is waited for here, so a model that's down is still a 503 and not a broken stream.
     try:
         first = await anext(events)

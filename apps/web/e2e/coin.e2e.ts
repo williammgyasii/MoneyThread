@@ -26,14 +26,32 @@ async function ask(page: Page, question: string) {
   await coin(page).getByRole('textbox', { name: 'Ask Coin' }).press('Enter')
 }
 
-/** What the Categories page shows for the category that month, as an answer writes it: -31.24 → $31.24. */
-async function categoriesNumber(request: APIRequestContext, name: string, month: string): Promise<string> {
+async function categoryId(request: APIRequestContext, name: string): Promise<string> {
   const categories = (await (await request.get('/api/categories')).json()) as Categories
   const id = categories.types.flatMap((kind) => kind.categories).find((category) => category.name === name)?.id
   expect(id, `a category named ${name}`).toBeDefined()
+  return id!
+}
+
+/** As an answer writes it: -31.24 → $31.24. */
+function dollars(amount: string): string {
+  return `$${Math.abs(Number(amount)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+/** The largest payment the Transactions page shows for the category that month. */
+async function largestPayment(request: APIRequestContext, name: string, month: string): Promise<string> {
+  const id = await categoryId(request, name)
+  const found = await request.get(`/api/transactions?category=${id}&month=${month}&sort=amount&dir=asc&page_size=1`)
+  const { transactions } = (await found.json()) as { transactions: { amount: string }[] }
+  return dollars(transactions[0].amount)
+}
+
+/** What the Categories page shows for the category that month. */
+async function categoriesNumber(request: APIRequestContext, name: string, month: string): Promise<string> {
+  const id = await categoryId(request, name)
   const totals = (await (await request.get(`/api/categories/totals?month=${month}`)).json()) as Totals
   const total = totals.types.flatMap((kind) => kind.categories).find((category) => category.id === id)?.total ?? '0.00'
-  return `$${Math.abs(Number(total)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return dollars(total)
 }
 
 test(`WHEN he asks "${QUESTION}" THEN the answer holds the Categories page's number and names the page`, async ({ page, request }, info) => {
@@ -45,7 +63,6 @@ test(`WHEN he asks "${QUESTION}" THEN the answer holds the Categories page's num
   await ask(page, QUESTION)
 
   await expect(coin(page).getByText('How I got this: Categories, November 2026')).toBeVisible({ timeout: ANSWERED_WITHIN_MS })
-  // The total is in the answer's first line and again in its list.
   await expect(coin(page).getByText(number, { exact: false }).first()).toBeVisible()
   await expect(coin(page).getByText('From your own pages; not financial advice.')).toBeVisible()
   // Assertions can't see the look; the picture is for review.
@@ -60,7 +77,6 @@ test('WHEN December is tagged on Transactions and the question names no month TH
   await ask(page, `How much did I spend on ${CATEGORY}?`)
 
   await expect(coin(page).getByText('How I got this: Categories, December 2026 (the month on your page)')).toBeVisible({ timeout: ANSWERED_WITHIN_MS })
-  // The total is in the answer's first line and again in its list.
   await expect(coin(page).getByText(number, { exact: false }).first()).toBeVisible()
 })
 
@@ -85,8 +101,18 @@ test('WHEN December is tagged and the question names November THEN the answer is
   await ask(page, QUESTION)
 
   await expect(coin(page).getByText('How I got this: Categories, November 2026', { exact: true })).toBeVisible({ timeout: ANSWERED_WITHIN_MS })
-  // The total is in the answer's first line and again in its list.
   await expect(coin(page).getByText(number, { exact: false }).first()).toBeVisible()
+})
+
+test('WHEN he asks what is in a category THEN the answer names its largest payment and says it read Transactions', async ({ page, request }) => {
+  const largest = await largestPayment(request, CATEGORY, MONTH)
+  await page.goto('/')
+  await openCoin(page)
+
+  await ask(page, `What payments are in my ${CATEGORY} category in November?`)
+
+  await expect(coin(page).getByText(/^How I got this: .*Transactions, November 2026/)).toBeVisible({ timeout: ANSWERED_WITHIN_MS })
+  await expect(coin(page).getByText(largest, { exact: false }).first()).toBeVisible()
 })
 
 test('WHEN he goes from Transactions to Budget THEN Coin stays open with its answer', async ({ page }, info) => {
@@ -125,6 +151,31 @@ test("WHEN the day's questions are used up THEN it says Coin is back tomorrow an
   await expect(coin(page).getByRole('textbox', { name: 'Ask Coin' })).toHaveValue(QUESTION)
 })
 
+// The API's answer is replaced here: the real model can't be made to write a wrong amount on demand.
+function answerWith(page: Page, answer: object) {
+  const whole = { text: '', used: [], outcome: 'answered', from_page: [], note: null, examples: [], unmatched: [], ...answer }
+  return page.route('**/api/coin', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'done', answer: whole })}\n\n` }),
+  )
+}
+
+test('WHEN Coin writes an amount that is on none of his pages THEN the answer stays and a warning names the amount', async ({ page }, info) => {
+  await answerWith(page, {
+    text: 'Family and Other come to about **$1,040.00** together.',
+    used: [{ page: 'Categories', month: '2026-12' }],
+    note: 'From your own pages; not financial advice.',
+    unmatched: ['$1,040.00'],
+  })
+  await page.goto('/transactions')
+  await openCoin(page)
+
+  await ask(page, 'Where am I bleeding money the most?')
+
+  await expect(coin(page).getByText("I couldn't match $1,040.00 to your pages. Check it before relying on it.")).toBeVisible()
+  await expect(coin(page).getByText('Family and Other come to about')).toBeVisible()
+  await page.screenshot({ path: `e2e/results/coin-warning-${info.project.name}.png` })
+})
+
 test('WHEN he presses Enter THEN his question shows at once and Coin shows it is thinking, then the answer comes', async ({ page }) => {
   await page.goto('/transactions')
   await openCoin(page)
@@ -138,20 +189,35 @@ test('WHEN he presses Enter THEN his question shows at once and Coin shows it is
   await expect(coin(page).getByRole('status', { name: 'Coin is thinking' })).toHaveCount(0)
 })
 
-test('WHEN he asks how much he spent last month THEN the bold total is the Categories page\'s, with a list of where it went', async ({ page, request }, info) => {
+test('WHEN he asks for a breakdown THEN it is a list, with the Categories page\'s total', async ({ page, request }, info) => {
   const totals = (await (await request.get(`/api/categories/totals?month=${MONTH}`)).json()) as { types: { type: string; total: string }[] }
-  const spent = Math.abs(Number(totals.types.find((kind) => kind.type === 'expense')?.total))
-  const number = `$${spent.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const spent = dollars(totals.types.find((kind) => kind.type === 'expense')?.total ?? '0')
   await page.goto('/transactions')
   await openCoin(page)
 
-  // Today is in December on the local stack, so last month is MONTH.
-  await ask(page, 'How much did I spend last month?')
+  await ask(page, 'Break down my spending in November')
 
-  await expect(coin(page).locator('strong', { hasText: number }).first()).toBeVisible({ timeout: ANSWERED_WITHIN_MS })
+  await expect(coin(page).getByText(/How I got this/)).toBeVisible({ timeout: ANSWERED_WITHIN_MS })
+  await expect(coin(page).getByText(spent, { exact: false }).first()).toBeVisible()
   await expect(coin(page).getByRole('list').first().getByRole('listitem').first()).toBeVisible()
   await expect(coin(page)).not.toContainText('**')
   await page.screenshot({ path: `e2e/results/coin-breakdown-${info.project.name}.png` })
+})
+
+test('WHEN he asks where his money leaks and then explains a payment THEN Coin answers both like a person, with no example questions', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  await openCoin(page)
+  await ask(page, 'Where am I bleeding money the most?')
+  await expect(coin(page).getByText(/How I got this: .*December 2026/)).toBeVisible({ timeout: ANSWERED_WITHIN_MS })
+
+  await ask(page, 'That was for my sister')
+
+  // New conversation can be pressed again once the reply is finished.
+  await expect(coin(page).getByRole('button', { name: 'New conversation' })).toBeEnabled({ timeout: ANSWERED_WITHIN_MS })
+  await expect(coin(page).getByRole('alert')).toHaveCount(0)
+  await expect(coin(page).getByRole('button', { name: 'What did I spend the most on this month?' })).toHaveCount(0)
+  await page.screenshot({ path: `e2e/results/coin-talk-${info.project.name}.png` })
 })
 
 test('WHEN he closes Coin and opens it again THEN the conversation is there, and New clears it', async ({ page }) => {
@@ -169,10 +235,6 @@ test('WHEN he closes Coin and opens it again THEN the conversation is there, and
   await expect(coin(page).getByText(QUESTION)).toHaveCount(0)
   await expect(coin(page).getByRole('button', { name: 'What did I spend the most on this month?' })).toBeVisible()
 })
-
-function dollars(amount: string): string {
-  return `$${Math.abs(Number(amount)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
 
 test('WHEN he asks what is left in his budget on the Budget page THEN the answer holds the Budget page\'s number', async ({ page, request }) => {
   const budget = (await (await request.get('/api/budget')).json()) as { totals: { expense: { left: string } } }

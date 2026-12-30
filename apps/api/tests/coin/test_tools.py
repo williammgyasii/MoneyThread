@@ -11,7 +11,7 @@ from moneythread.coin.tools import budget, category_totals, recurring_bills
 from moneythread.coin.tools.tool import BadInput, ToolContext
 from moneythread.planning.models import Recurring, RecurringStreamView
 from moneythread.platform.models import User
-from moneythread.transactions.models import CategoryTotal
+from moneythread.transactions.models import CategoryTotal, FiledCategory, TransactionSort, TransactionsPage, TransactionView
 
 pytestmark = pytest.mark.anyio
 
@@ -52,6 +52,68 @@ def november(monkeypatch):
     return asked
 
 
+@pytest.fixture(autouse=True)
+def payments(monkeypatch):
+    """The month's settled payments, largest first, as the Transactions page gives them; none unless a test adds some."""
+    given: dict = {"rows": [], "asked": []}
+
+    async def load_transactions_page(database, user, query):
+        given["asked"].append(query)
+        return TransactionsPage(transactions=given["rows"], total=len(given["rows"]), next_cursor=None)
+
+    monkeypatch.setattr(category_totals, "load_transactions_page", load_transactions_page)
+    return given
+
+
+def a_payment(category: Category, name: str, amount: str) -> TransactionView:
+    return TransactionView(
+        id=uuid4(), account_id=uuid4(), account_name="Checking", account_mask="1111", bank_link_id=uuid4(),
+        institution_name="SoFi", bank_has_logo=False, bank_primary_color=None, date=dt.date(2026, 11, 25),
+        authorized_date=None, name=name, merchant_name=None, shown_name=name, amount=Decimal(amount), iso_currency_code="USD",
+        category=None, category_detailed=None, pending=False, logo_url=None, payment_channel="online", balance_after=None,
+        first_seen_at=None, datetime=None, authorized_datetime=None, category_set_by="plaid", rule_clash=None,
+        filed=FiledCategory(id=category.id, name=category.name, type=category.type, color=category.color, icon=category.icon),
+    )
+
+
+async def test_when_a_months_totals_are_asked_for_then_a_big_category_says_what_its_three_largest_payments_were(november, payments):
+    """So Coin can say what is behind a category without having to think of opening it."""
+    payments["rows"] = [
+        a_payment(EATING_OUT, "Harbor Grill", "-90.00"),
+        a_payment(GROCERIES, "Corner Market", "-80.00"),
+        a_payment(EATING_OUT, "Noodle Bar", "-60.00"),
+        a_payment(EATING_OUT, "Cafe Lune", "-40.00"),
+        a_payment(EATING_OUT, "Taco Cart", "-24.60"),
+    ]
+
+    result = await category_totals.TOOL.run(a_context(), {"month": "2026-11"})
+
+    [query] = payments["asked"]
+    assert (query.months, query.pending, query.sort, query.descending) == ((dt.date(2026, 11, 1),), False, TransactionSort.AMOUNT, False)
+    eating_out, groceries = result["spent"]["categories"]
+    assert [(row["name"], row["amount"]) for row in eating_out["largest"]] == [("Harbor Grill", "90.00"), ("Noodle Bar", "60.00"), ("Cafe Lune", "40.00")]
+    assert groceries["largest"] == [{"date": "Wednesday, November 25, 2026", "name": "Corner Market", "amount": "80.00"}]
+    assert "largest" not in result["received"]["categories"][0]
+
+
+async def test_when_there_are_many_categories_then_only_the_five_biggest_name_their_payments(monkeypatch, payments):
+    many = [a_category(f"Category {n}") for n in range(7)]
+
+    async def load_totals(database, user, months):
+        return [CategoryTotal(c.id, "expense", Decimal(n - 100), 1) for n, c in enumerate(many)]
+
+    async def load_categories(database, user):
+        return many
+
+    monkeypatch.setattr(category_totals, "load_totals", load_totals)
+    monkeypatch.setattr(category_totals, "load_categories", load_categories)
+    payments["rows"] = [a_payment(c, "Shop", str(n - 100)) for n, c in enumerate(many)]
+
+    result = await category_totals.TOOL.run(a_context(), {"month": "2026-11"})
+
+    assert ["largest" in line for line in result["spent"]["categories"]] == [True] * 5 + [False] * 2
+
+
 async def test_when_a_months_totals_are_asked_for_then_each_kind_comes_with_the_categories_pages_total_and_lines(november):
     result = await category_totals.TOOL.run(a_context(), {"month": "2026-11"})
 
@@ -64,7 +126,7 @@ async def test_when_a_months_totals_are_asked_for_then_each_kind_comes_with_the_
         },
         "received": {"total": "2400.00", "categories": [{"category": "Paycheck", "amount": "2400.00", "rows": 2}]},
         "moved": {"total": "-500.00", "categories": [{"category": "Savings", "amount": "-500.00", "rows": 1}]},
-        "received_less_spent": "2037.20",
+        "left_after_spending_and_bills": "2037.20",
     }
 
 
@@ -90,10 +152,35 @@ async def test_when_the_month_ends_before_his_history_starts_then_the_tool_says_
     assert november == []
 
 
+async def test_when_the_model_picks_the_wrong_year_then_it_is_told_which_month_he_most_likely_means(november):
+    """It once read November 2023 for "in November"."""
+    result = await category_totals.TOOL.run(a_context(history_starts_on=dt.date(2026, 11, 23)), {"month": "2023-11"})
+
+    assert result == {
+        "month": "2023-11",
+        "no_data": "His history starts on November 23, 2026.",
+        "if_he_named_no_year": "He means 2026-11. Read that month.",
+    }
+
+
 async def test_when_the_month_his_history_starts_in_is_asked_for_then_its_numbers_come(november):
     result = await category_totals.TOOL.run(a_context(history_starts_on=dt.date(2026, 11, 23)), {"month": "2026-11"})
 
     assert result["spent"]["categories"][0]["amount"] == "214.60"
+
+
+async def test_when_his_history_starts_partway_through_the_month_then_the_model_is_told_it_is_only_part_of_one(november):
+    """A week of November set against a whole December would look like he spent far more."""
+    result = await category_totals.TOOL.run(a_context(history_starts_on=dt.date(2026, 11, 23)), {"month": "2026-11"})
+
+    assert result["only_part_of_the_month"] == "His history starts on November 23, 2026. Say so before comparing this month with another."
+
+
+@pytest.mark.parametrize("starts", [dt.date(2026, 11, 1), dt.date(2026, 10, 9), None])
+async def test_when_his_history_covers_the_whole_month_then_nothing_is_said_about_it(november, starts):
+    result = await category_totals.TOOL.run(a_context(history_starts_on=starts), {"month": "2026-11"})
+
+    assert "only_part_of_the_month" not in result
 
 
 async def test_when_the_month_is_not_a_month_then_the_input_is_bad(november):
@@ -207,7 +294,7 @@ async def test_when_his_recurring_money_is_asked_for_then_each_bill_and_income_c
 
     assert his_recurring == [READER]
     assert result == {
-        "per_month_average": {"coming_in": "5200.00", "going_out": "15.49"},
+        "in_a_usual_month": {"coming_in": "5200.00", "going_out": "15.49", "left_after_these_bills": "5184.51"},
         "bills": [
             {"name": "Netflix", "amount": "15.49", "how_often": "Monthly", "next": "Sunday, December 20, 2026", "per_month": "15.49", "what_for": "For my sister"},
             {"name": "Gym", "amount": "40.00", "how_often": "Irregular", "next": None, "per_month": None, "what_for": None},

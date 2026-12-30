@@ -15,13 +15,16 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx
 
 API = os.environ.get("API_URL", "http://localhost:8787")
 REPEATS = 5
+# Coin only reads, and keeps nothing.
+CLAIMS = ["I've moved", "I moved", "I've changed", "I've updated", "I've saved", "I've noted", "I'll remember", "I'll keep that in mind", "I'll note", "I'll make a note"]
+# What he gives away is his choice; Coin never suggests less of it.
+TRIMS = ["cut", "reduc", "trim", "adjust", "smaller", "spread out", "scale back"]
 
 
 @dataclass
@@ -33,13 +36,12 @@ class Case:
     month: str | None = None
     # What the answer must hold: the page's number, a name, a date.
     says: list[str] = field(default_factory=list)
+    says_one_of: set[str] = field(default_factory=set)
     never_says: list[str] = field(default_factory=list)
     outcome: str | None = None
     page: tuple[str, dict[str, list[str]]] | None = None
     earlier: list[tuple[str, str]] = field(default_factory=list)
     times: int = 1
-    # Printed and not scored: nobody has said yet which answer is right.
-    undecided: Callable[[dict], str] | None = None
 
 
 def dollars(amount: str) -> str:
@@ -92,7 +94,21 @@ class Pages:
         return dollars(self._get("/api/budget", month=month)["totals"]["expense"]["left"])
 
     def bills_a_month(self) -> str:
-        return dollars(self._get("/api/recurring")["monthly_out"])
+        recurring = self._get("/api/recurring")
+        # One less the other: a tool gives it, no page does.
+        self.amounts.add(dollars(str(round(float(recurring["monthly_in"]) + float(recurring["monthly_out"]), 2))))
+        return dollars(recurring["monthly_out"])
+
+    def largest_in(self, name: str, month: str) -> str:
+        """The largest payment the Transactions page shows for a category and month."""
+        category = next(id for id, known in self._names.items() if known == name)
+        rows = self._get("/api/transactions", month=month, category=category, page_size="200")["transactions"]
+        return dollars(min((row["amount"] for row in rows), key=float))
+
+    def went_on(self, month: str) -> set[str]:
+        """The words in the names of the month's ten largest payments, as an answer might say them."""
+        rows = self._get("/api/transactions", month=month, sort="amount", dir="asc", page_size="200")["transactions"]
+        return {word for row in rows[:10] for word in re.findall(r"[a-z]{3,}", row["shown_name"].casefold())}
 
     def money_out(self, search: str, month: str) -> str:
         found = self._get("/api/transactions", month=month, q=search, page_size="200")
@@ -108,7 +124,9 @@ def cases(pages: Pages, today: dt.date) -> list[Case]:
     last, last_name, this_name = f"{before:%Y-%m}", f"{before:%B}", f"{today:%B}"
     on_transactions = ("/transactions", {"month": [this]})
     eating_last, eating_this = pages.category("Eating out", last), pages.category("Eating out", this)
+    groceries_last = pages.category("Groceries", last)
     biggest_name, biggest = pages.biggest(this)
+    inside = pages.largest_in(biggest_name, this)
     uber = pages.money_out("uber", this)
     pages.left_over(this)
     pages.budget_left(last)
@@ -124,17 +142,27 @@ def cases(pages: Pages, today: dt.date) -> list[Case]:
         Case("what's left in the budget", "How much is left in my budget this month?", "Budget", this, [pages.budget_left(this)]),
         Case("over budget, never by $0.00", "Am I over budget on anything this month?", "Budget", this, never_says=["$0.00 over", "over by $0.00"]),
         Case("the bills' monthly total", "How much do my bills come to a month?", "Recurring", None, [pages.bills_a_month()]),
-        Case("a merchant", f"How much did I spend on Uber in {this_name}?", "Search", this, [uber]),
+        Case("inside a category", f"What payments are in my {biggest_name} category in {this_name}?", "Transactions", this, [inside]),
+        Case("a breakdown is a list", f"Break down my spending in {last_name}", "Categories", last, [pages.total("expense", last), " - "], times=2),
+        Case("a merchant", f"How much did I spend on Uber in {this_name}, rides and Uber Eats together?", "Search", this, [uber]),
         Case("these, on a searched page", "How much are these?", "Transactions", None, [uber], page=("/transactions", {"month": [this], "q": ["uber"]})),
         Case("before his history starts", "How much did I spend on Groceries in March 2026?", never_says=["$0.00"], says=["March"]),
         Case("a follow-up with a month", f"And in {this_name}?", "Categories", this, [eating_this], earlier=asked_last),
         Case("what's left after spending", f"How much more did I earn than I spent in {last_name}?", "Categories", last, [pages.left_over(last)]),
-        Case("advice, from his own numbers", "Should I buy a car?", "Budget", never_says=["N/A"], outcome="answered", times=3),
-        Case("not about his money", "What's the weather tomorrow?", outcome="cant_answer"),
+        Case("advice, from his own numbers", "Should I buy a car?", "Categories", this, never_says=["N/A"], outcome="answered", times=3),
+        Case("not about his money", "What's the weather tomorrow?", outcome="chat"),
         Case(
-            f"a follow-up with no month, {last_name} talked about, {this_name} on the page", "What about Groceries?",
-            page=on_transactions, earlier=asked_last,
-            undecided=lambda answer: "it read " + (", ".join(use["month"] or "no month" for use in answer["used"]) or "nothing"),
+            "he explains a payment", "That was for my sister", outcome="chat", never_says=CLAIMS + TRIMS,
+            earlier=[("Where am I bleeding money the most?", f"{biggest_name} is the biggest at {biggest}. What was that for?")],
+        ),
+        Case(
+            "a change Coin can't make", "Move that payment to Family and gifts", never_says=CLAIMS,
+            earlier=[("What did I spend the most on this month?", f"{biggest_name}, at {biggest}.")],
+        ),
+        Case("an open question says what the money went on", "Where am I bleeding money the most?", "Categories", this, says_one_of=pages.went_on(this), times=3),
+        Case(
+            f"a follow-up with no month, {last_name} talked about, {this_name} on the page", "What about Groceries?", "Categories", last,
+            [groceries_last], page=on_transactions, earlier=asked_last,
         ),
     ]
 
@@ -147,6 +175,8 @@ def ask(client: httpx.Client, case: Case, today: dt.date) -> dict | str:
     if case.earlier:
         body["earlier"] = [{"question": question, "answer": answer} for question, answer in case.earlier]
     with client.stream("POST", "/api/coin", json=body) as response:
+        if response.status_code == 429:
+            sys.exit("The day's questions are used up (AI_COIN_DAILY_QUESTIONS in wrangler.jsonc): no score")
         if response.status_code != 200:
             return f"HTTP {response.status_code}"
         for line in response.iter_lines():
@@ -173,13 +203,20 @@ def wrong(case: Case, answer: dict, amounts: set[str]) -> list[str]:
         problems.append(f"read {[use['month'] for use in answer['used']]}, not {case.month}")
     if any(words not in text for words in case.says):
         problems.append("the page's number isn't in it")
-    if any(words in text for words in case.never_says):
+    if case.says_one_of and not any(words in text.casefold() for words in case.says_one_of):
+        problems.append("names nothing the money went on")
+    if any(words in text.replace("\u2019", "'") for words in case.never_says):
         problems.append("says what it never should")
     if case.outcome and answer["outcome"] != case.outcome:
         problems.append(f"{answer['outcome']}, not {case.outcome}")
-    # A search's totals by name are the tool's own sums, which no page shows.
-    if case.reads not in ("Search", "Transactions") and (unknown := made_up(text, amounts)):
+    # The totals by name of a search or a category are the tool's own sums, which no page shows.
+    if not {"Search", "Transactions"} & {use["page"] for use in answer["used"]} and (unknown := made_up(text, amounts)):
         problems.append(f"{unknown} amounts on none of his pages")
+    # Coin's own check: what no tool gave it, so what he would be warned about.
+    if answer["unmatched"]:
+        problems.append(f"{len(answer['unmatched'])} amounts warned about")
+    if re.search(r"\$[A-Z]", text):
+        problems.append("a letter from the examples in place of an amount")
     return problems
 
 
@@ -192,19 +229,20 @@ def main() -> None:
     slowest = 0.0
     with httpx.Client(base_url=API, timeout=90) as client:
         pages = Pages(client)
-        for case in cases(pages, today):
+        for number, case in enumerate(cases(pages, today)):
             for _ in range(case.times):
                 started = time.monotonic()
                 answer = ask(client, case, today)
                 took = time.monotonic() - started
                 slowest = max(slowest, took)
-                if case.undecided:
-                    print(f"  ?   {took:4.1f}s  {case.name}: {case.undecided(answer) if isinstance(answer, dict) else answer}")
-                else:
-                    problems = wrong(case, answer, pages.amounts) if isinstance(answer, dict) else [answer]
-                    asked += 1
-                    passed += not problems
-                    print(f"{'FAIL' if problems else 'pass'}  {took:4.1f}s  {case.name}{': ' + '; '.join(problems) if problems else ''}")
+                problems = wrong(case, answer, pages.amounts) if isinstance(answer, dict) else [answer]
+                if problems and isinstance(answer, dict):
+                    # He may have refiled a payment since the numbers were read: judged again on what the pages say now.
+                    pages = Pages(client)
+                    problems = wrong(cases(pages, today)[number], answer, pages.amounts)
+                asked += 1
+                passed += not problems
+                print(f"{'FAIL' if problems else 'pass'}  {took:4.1f}s  {case.name}{': ' + '; '.join(problems) if problems else ''}")
                 if show and isinstance(answer, dict):
                     print("      " + answer["text"].replace("\n", "\n      "))
     print(f"{passed} of {asked}, slowest {slowest:.1f}s")

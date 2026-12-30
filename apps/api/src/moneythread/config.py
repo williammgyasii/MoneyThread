@@ -1,10 +1,14 @@
 from dataclasses import dataclass
+from typing import Literal, get_args
 
 from moneythread.banks.plaid_client import PlaidClient
 from moneythread.platform.http import WorkersHttp
 from moneythread.platform.token_cipher import TokenCipher
 
 http = WorkersHttp()
+
+# How hard gpt-oss thinks before it writes: harder is slower and costs more.
+Thinking = Literal["low", "medium", "high"]
 
 
 @dataclass(frozen=True)
@@ -31,11 +35,19 @@ class Settings:
     ai_coin_model: str = "@cf/openai/gpt-oss-120b"
     # Each question is a few billed model calls; this bounds a day's cost.
     ai_coin_daily_questions: int = 50
+    ai_coin_thinking: Thinking = "low"
 
 
 def _read(env, name: str) -> str | None:
     value = getattr(env, name, None)
     return value if isinstance(value, str) and value else None
+
+
+def _thinking(value: str | None) -> Thinking:
+    for level in get_args(Thinking):
+        if (value or "low") == level:
+            return level
+    raise ValueError(f"AI_COIN_THINKING must be low, medium or high, not {value}")
 
 
 def settings_from_env(env) -> Settings:
@@ -57,6 +69,7 @@ def settings_from_env(env) -> Settings:
         ai_coin_enabled=_read(env, "AI_COIN_ENABLED") == "1",
         ai_coin_model=_read(env, "AI_COIN_MODEL") or "@cf/openai/gpt-oss-120b",
         ai_coin_daily_questions=int(_read(env, "AI_COIN_DAILY_QUESTIONS") or 50),
+        ai_coin_thinking=_thinking(_read(env, "AI_COIN_THINKING")),
     )
 
 

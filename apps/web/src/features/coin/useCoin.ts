@@ -27,11 +27,11 @@ const EARLIER_TURNS = 6
 const EARLIER_ANSWER_LENGTH = 2000
 
 /** The last answered turns, oldest first; one cut off or still coming has no answer to go back with. */
-function earlierOf(turns: Turn[]): { question: string; answer: string }[] {
+function earlierOf(turns: Turn[]): { question: string; answer: string; unmatched: string[] }[] {
   return turns
     .filter((turn) => turn.answer !== null)
     .slice(-EARLIER_TURNS)
-    .map((turn) => ({ question: turn.question, answer: turn.answer!.text.slice(0, EARLIER_ANSWER_LENGTH) }))
+    .map((turn) => ({ question: turn.question, answer: turn.answer!.text.slice(0, EARLIER_ANSWER_LENGTH), unmatched: turn.answer!.unmatched }))
 }
 
 export type Coin = ReturnType<typeof useCoin>

@@ -3601,6 +3601,7 @@ describe('Coin', () => {
     from_page: [],
     note: 'From your own pages; not financial advice.',
     examples: [],
+    unmatched: [] as string[],
   }
   const examples = ['How much did I spend on Eating out in November?', 'What did I spend the most on this month?']
 
@@ -3794,7 +3795,47 @@ describe('Coin', () => {
     await ask('And in October?')
 
     await waitFor(() => expect(bodies['POST /api/coin']).toMatchObject({ question: 'And in October?' }))
-    expect(earlierSent()).toEqual([{ question, answer: 'x'.repeat(2000) }])
+    expect(earlierSent()).toEqual([{ question, answer: 'x'.repeat(2000), unmatched: [] }])
+  })
+
+  it('WHEN every amount in the answer was matched THEN there is no warning under it', async () => {
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask(question)
+
+    await within(coin()).findByText('How I got this: Categories, November 2026')
+    expect(within(coin()).queryByText(/couldn't match/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [['$1,040.00'], "I couldn't match $1,040.00 to your pages. Check it before relying on it."],
+    [['$1,040.00', '$53.65'], "I couldn't match $1,040.00 and $53.65 to your pages. Check them before relying on them."],
+  ])('WHEN the answer holds %o that nothing gave it THEN the answer stays and a warning names them', async (unmatched, warning) => {
+    coinAnswer = { status: 200, lines: [{ type: 'done', answer: { ...answered, text: 'That makes too much.', unmatched } }] }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask(question)
+
+    expect(await within(coin()).findByText(warning)).toBeInTheDocument()
+    expect(within(coin()).getByText('That makes too much.')).toBeInTheDocument()
+  })
+
+  it('WHEN an answer was warned about and he asks again THEN the amounts it was warned about go with it', async () => {
+    coinAnswer = { status: 200, lines: [{ type: 'done', answer: { ...answered, text: 'That makes $1,040.00.', unmatched: ['$1,040.00'] } }] }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask(question)
+    await within(coin()).findByText('That makes $1,040.00.')
+
+    await ask('Are you sure?')
+
+    await waitFor(() => expect(bodies['POST /api/coin']).toMatchObject({ question: 'Are you sure?' }))
+    expect(earlierSent()).toEqual([{ question, answer: 'That makes $1,040.00.', unmatched: ['$1,040.00'] }])
   })
 
   it('WHEN an answer was cut off THEN it does not go with the next question', async () => {
@@ -3893,16 +3934,48 @@ describe('Coin', () => {
     expect(within(coin()).getByText('You spent')).toBeInTheDocument()
   })
 
-  it('WHEN Coin cannot answer THEN it offers questions it can, and clicking one asks it', async () => {
+  it('WHEN Coin just talks back THEN only its words show: no sources, no footnote, no example questions', async () => {
     coinAnswer = {
       status: 200,
-      lines: [{ type: 'done', answer: { ...answered, text: 'I can only answer questions about your money.', used: [], outcome: 'cant_answer', note: null, examples } }],
+      lines: [{ type: 'done', answer: { ...answered, text: 'Good to know, that explains it.', used: [], outcome: 'chat', note: null } }],
     }
     fakeApi()
     openAt('/transactions')
     await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
-    await ask("What's the weather in Accra?")
-    await within(coin()).findByText('I can only answer questions about your money.')
+
+    await ask('That was for my sister')
+
+    expect(await within(coin()).findByText('Good to know, that explains it.')).toBeInTheDocument()
+    expect(within(coin()).queryByText(/How I got this|not financial advice/)).not.toBeInTheDocument()
+    expect(within(coin()).queryByRole('button', { name: 'What did I spend the most on this month?' })).not.toBeInTheDocument()
+  })
+
+  it('WHEN the answer opened two categories on one page THEN the page is named once', async () => {
+    const used = [
+      { page: 'Categories', month: '2026-12' },
+      { page: 'Transactions', month: '2026-12' },
+      { page: 'Transactions', month: '2026-12' },
+    ]
+    coinAnswer = { status: 200, lines: [{ type: 'done', answer: { ...answered, used } }] }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+
+    await ask('Where am I bleeding money the most?')
+
+    expect(await within(coin()).findByText('How I got this: Categories, December 2026; Transactions, December 2026')).toBeInTheDocument()
+  })
+
+  it('WHEN Coin could not work it out THEN it offers questions it can, and clicking one asks it', async () => {
+    coinAnswer = {
+      status: 200,
+      lines: [{ type: 'done', answer: { ...answered, text: "I couldn't work that out. Try rewording it.", used: [], outcome: 'unclear', note: null, examples } }],
+    }
+    fakeApi()
+    openAt('/transactions')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Coin' }))
+    await ask('Eating out thing')
+    await within(coin()).findByText("I couldn't work that out. Try rewording it.")
     expect(within(coin()).queryByText(/How I got this/)).not.toBeInTheDocument()
     coinAnswer = { status: 200, lines: [{ type: 'done', answer: answered }] }
 

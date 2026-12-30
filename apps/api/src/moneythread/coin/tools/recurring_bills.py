@@ -10,7 +10,13 @@ HOW_OFTEN = {"WEEKLY": "Weekly", "BIWEEKLY": "Every 2 weeks", "SEMI_MONTHLY": "T
 async def run(context: ToolContext, arguments: dict) -> dict:
     recurring = await load_recurring(context.database, context.user)
     return {
-        "per_month_average": {"coming_in": money(recurring.monthly_in), "going_out": money(abs(recurring.monthly_out))},
+        "in_a_usual_month": {
+            "coming_in": money(recurring.monthly_in),
+            "going_out": money(abs(recurring.monthly_out)),
+            # Worked out here because the model would otherwise subtract the two itself, and named for what it is because
+            # it took the bills off a second time. Going out is negative.
+            "left_after_these_bills": money(recurring.monthly_in + recurring.monthly_out),
+        },
         "bills": [_payment(stream) for stream in recurring.streams if stream.average_amount < 0],
         "income": [_payment(stream) for stream in recurring.streams if stream.average_amount > 0],
     }
@@ -33,10 +39,10 @@ def _payment(stream: RecurringStreamView) -> dict:
 TOOL = Tool(
     name="recurring_bills",
     description=(
-        "His recurring money as the Recurring page shows it: what comes in and goes out in an average month (not "
-        "what is due soon), then each bill and subscription, and each paycheck or other regular income, with its "
-        "usual amount, how often it comes, its next expected date (null when unknown), what it comes to per month "
-        "and what_for: his own words for what it's for (null when he hasn't said)."
+        "His recurring money as the Recurring page shows it: what comes in and goes out in a usual month, and "
+        "what is left after these bills (not what is due soon), then each bill and subscription, and each paycheck or other "
+        "regular income, with its usual amount, how often it comes, its next expected date (null when unknown), what "
+        "it comes to per month and what_for: his own words for what it's for (null when he hasn't said)."
     ),
     page="Recurring",
     run=run,

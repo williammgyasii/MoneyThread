@@ -135,9 +135,10 @@ function TurnView({ turn, asking, onAsk }: { turn: Turn; asking: boolean; onAsk:
         {waiting && <Thinking />}
         {looking && <p className={`${muted} motion-safe:animate-pulse`}>{`Looking at ${pageWords(looking)}…`}</p>}
         {text && <AnswerText text={text} />}
+        {answer && answer.unmatched.length > 0 && <p className="text-sm text-warn">{unmatchedWarning(answer.unmatched)}</p>}
         {answer && answer.outcome === 'answered' && answer.used.length > 0 && (
           <p className="text-xs text-ink-muted">
-            {`How I got this: ${answer.used.map(pageWords).join('; ')}${answer.from_page.length > 0 ? ' (the month on your page)' : ''}`}
+            {`How I got this: ${[...new Set(answer.used.map(pageWords))].join('; ')}${answer.from_page.length > 0 ? ' (the month on your page)' : ''}`}
           </p>
         )}
         {answer?.note && <p className="text-xs text-ink-muted/80">{answer.note}</p>}
@@ -158,6 +159,11 @@ function TurnView({ turn, asking, onAsk }: { turn: Turn; asking: boolean; onAsk:
       </div>
     </div>
   )
+}
+
+function unmatchedWarning(amounts: string[]): string {
+  const them = amounts.length > 1 ? 'them' : 'it'
+  return `I couldn't match ${new Intl.ListFormat('en-US').format(amounts)} to your pages. Check ${them} before relying on ${them}.`
 }
 
 // Three dots taking turns, in place of an answer, from the moment he sends until Coin reads a page or writes.

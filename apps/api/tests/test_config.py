@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from moneythread.config import settings_from_env
 
 
@@ -49,6 +51,16 @@ def test_when_nothing_says_otherwise_then_coin_is_off_and_uses_gpt_oss_120b():
 def test_when_a_daily_limit_is_set_then_coin_uses_it_and_otherwise_it_is_50():
     assert settings_from_env(SimpleNamespace(AI_COIN_DAILY_QUESTIONS="500")).ai_coin_daily_questions == 500
     assert settings_from_env(SimpleNamespace()).ai_coin_daily_questions == 50
+
+
+def test_when_a_thinking_level_is_set_then_coin_uses_it_and_otherwise_it_is_low():
+    assert settings_from_env(SimpleNamespace(AI_COIN_THINKING="medium")).ai_coin_thinking == "medium"
+    assert settings_from_env(SimpleNamespace()).ai_coin_thinking == "low"
+
+
+def test_when_the_thinking_level_is_not_one_the_model_has_then_the_settings_are_refused():
+    with pytest.raises(ValueError, match="AI_COIN_THINKING must be low, medium or high"):
+        settings_from_env(SimpleNamespace(AI_COIN_THINKING="hard"))
 
 
 def test_when_the_switch_holds_anything_but_1_then_search_by_meaning_is_off():

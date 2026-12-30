@@ -9,7 +9,7 @@ import pytest
 from moneythread import deps
 from moneythread.app import create_app
 from moneythread.coin import routes as coin_routes
-from moneythread.coin.models import Answer, Done, Step, Text, ToolUse
+from moneythread.coin.models import Answer, Done, Earlier, Step, Text, ToolUse
 from moneythread.config import Settings
 from moneythread.deps import get_database, get_settings
 from moneythread.meaning import routes as meaning_routes
@@ -26,7 +26,7 @@ def settings(*, on: bool) -> Settings:
     return Settings(
         plaid_client_id=None, plaid_secret=None, plaid_environment="sandbox", plaid_redirect_uri=None, token_key=None,
         access_team_domain=None, access_audience=None, dev_user_email=WILLIAM.email,
-        ai_coin_enabled=on, ai_coin_model="coin-model", ai_coin_daily_questions=30,
+        ai_coin_enabled=on, ai_coin_model="coin-model", ai_coin_daily_questions=30, ai_coin_thinking="medium",
     )
 
 
@@ -98,13 +98,14 @@ def test_when_he_asks_then_each_event_comes_as_its_own_line_as_it_happens(coin):
                 "from_page": [],
                 "note": "From your own pages; not financial advice.",
                 "examples": [],
+                "unmatched": [],
             },
         },
     ]
 
 
 def test_the_loop_gets_his_date_his_history_start_and_the_settings_model(coin):
-    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
 
     client().post("/api/coin", json=QUESTION)
 
@@ -144,7 +145,7 @@ def test_when_the_model_fails_halfway_then_what_was_said_stays_and_an_error_line
 
 
 def test_when_he_asks_then_the_question_counts_toward_his_own_day(coin):
-    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
 
     client().post("/api/coin", json=QUESTION)
 
@@ -177,7 +178,7 @@ def test_when_the_question_is_empty_or_too_long_then_it_is_refused(coin, questio
 
 
 def test_a_question_is_a_read_so_nothing_is_embedded_again_after_it(coin):
-    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
 
     client().post("/api/coin", json=QUESTION)
 
@@ -196,7 +197,7 @@ def test_when_the_question_comes_with_his_page_then_the_loop_gets_the_page_and_i
         return [SimpleNamespace(id=eating_out, name="Eating out")]
 
     monkeypatch.setattr(coin_routes, "load_categories", load_categories)
-    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
     page = {"path": "/transactions", "params": {"month": ["2026-12"], "category": [str(eating_out)]}}
 
     client().post("/api/coin", json={**QUESTION, "page": page})
@@ -208,20 +209,23 @@ def test_when_the_question_comes_with_his_page_then_the_loop_gets_the_page_and_i
 
 
 def test_when_earlier_turns_come_with_the_question_then_the_loop_gets_them_oldest_first(coin):
-    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
     earlier = [
         {"question": "Eating out in December?", "answer": "You spent **$186.10**."},
-        {"question": "And groceries?", "answer": "You spent **$402.33**."},
+        {"question": "And both?", "answer": "**$588.43** together.", "unmatched": ["$588.43"]},
     ]
 
     client().post("/api/coin", json={**QUESTION, "earlier": earlier})
 
     [asked] = coin["asked"]
-    assert asked["earlier"] == [("Eating out in December?", "You spent **$186.10**."), ("And groceries?", "You spent **$402.33**.")]
+    assert asked["earlier"] == [
+        Earlier("Eating out in December?", "You spent **$186.10**."),
+        Earlier("And both?", "**$588.43** together.", ("$588.43",)),
+    ]
 
 
 def test_when_no_earlier_turns_come_then_the_loop_gets_none(coin):
-    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
 
     client().post("/api/coin", json=QUESTION)
 
@@ -244,7 +248,7 @@ def test_when_the_earlier_turns_are_too_many_or_too_long_then_the_question_is_re
 
 
 def test_when_his_page_cant_be_read_then_the_question_goes_without_one(coin):
-    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
 
     client().post("/api/coin", json={**QUESTION, "page": {"path": "/transactions", "params": {"month": ["December"]}}})
 
@@ -257,8 +261,16 @@ def test_when_the_page_has_no_categories_then_none_are_looked_up(coin, monkeypat
         raise AssertionError("not needed")
 
     monkeypatch.setattr(coin_routes, "load_categories", load_categories)
-    coin["events"] = [Done(Answer("Hi.", [], "cant_answer"))]
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
 
     client().post("/api/coin", json={**QUESTION, "page": {"path": "/budget", "params": {"month": ["2026-11"]}}})
 
     assert coin["asked"][0]["page_words"] == "Budget, November 2026"
+
+
+def test_when_he_asks_then_coin_thinks_as_hard_as_the_setting_says(coin):
+    coin["events"] = [Done(Answer("Hi.", [], "chat"))]
+
+    client().post("/api/coin", json=QUESTION)
+
+    assert coin["asked"][0]["thinking"] == "medium"
